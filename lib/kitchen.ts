@@ -6,6 +6,39 @@ export const ACTIVE_KITCHEN_TICKET_STATUSES = [
   KitchenTicketStatus.READY,
 ] as const;
 
+export type KitchenCoordinationGroup = {
+  stationType: string;
+  stationName: string;
+  items: { name: string; quantity: string; notes: string | null }[];
+};
+
+export function summarizeKitchenCoordination(rows: {
+  orderId: string;
+  stationId: string;
+  stationType: string;
+  stationName: string;
+  itemName: string;
+  quantity: string;
+  notes: string | null;
+}[]) {
+  const orders = new Map<string, Map<string, { stationType: string; stationName: string; items: Map<string, { name: string; quantity: Prisma.Decimal; notes: string | null }> }>>();
+  for (const row of rows) {
+    const order = orders.get(row.orderId) ?? new Map();
+    const station = order.get(row.stationId) ?? { stationType: row.stationType, stationName: row.stationName, items: new Map() };
+    const itemKey = `${row.itemName}\u0000${row.notes ?? ""}`;
+    const item = station.items.get(itemKey) ?? { name: row.itemName, quantity: new Prisma.Decimal(0), notes: row.notes };
+    item.quantity = item.quantity.add(row.quantity);
+    station.items.set(itemKey, item);
+    order.set(row.stationId, station);
+    orders.set(row.orderId, order);
+  }
+  return new Map([...orders].map(([orderId, stations]) => [orderId, [...stations.values()].map((station) => ({
+    stationType: station.stationType,
+    stationName: station.stationName,
+    items: [...station.items.values()].map((item) => ({ name: item.name, quantity: item.quantity.toString(), notes: item.notes })),
+  }))]));
+}
+
 const NEXT_TICKET_STATUS: Partial<Record<KitchenTicketStatus, KitchenTicketStatus>> = {
   [KitchenTicketStatus.NEW]: KitchenTicketStatus.DELIVERED,
   [KitchenTicketStatus.PREPARING]: KitchenTicketStatus.DELIVERED,

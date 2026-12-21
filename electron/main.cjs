@@ -1,11 +1,16 @@
-const { app, BrowserWindow, Menu, dialog, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 
+const profileName = String(process.env.QUERCUS_PROFILE ?? "").trim().replace(/[^a-zA-Z0-9_-]/g, "");
+if (profileName) app.setPath("userData", path.join(app.getPath("appData"), `Quercus-${profileName}`));
+
 const SERVER_HOST = "127.0.0.1";
-const SERVER_PORT = 3210;
+const SERVER_BIND_HOST = "0.0.0.0";
+const requestedServerPort = Number(process.env.QUERCUS_SERVER_PORT);
+const SERVER_PORT = Number.isInteger(requestedServerPort) && requestedServerPort >= 1024 && requestedServerPort <= 65535 ? requestedServerPort : 3210;
 const SERVER_URL = `http://${SERVER_HOST}:${SERVER_PORT}`;
 const HEALTH_URL = `${SERVER_URL}/api/health`;
 const STARTUP_TIMEOUT_MS = 60_000;
@@ -17,6 +22,44 @@ let isQuitting = false;
 let logFilePath = "";
 let printPollTimer = null;
 let printToken = "";
+let printerSettingsPath = "";
+
+const DEFAULT_PRINTER_SETTINGS = Object.freeze({
+  receiptPrinter: "",
+  kitchenPrinter: "",
+  barPrinter: "",
+  paperWidth: 80,
+  silentReceipts: true,
+});
+
+function readPrinterSettings() {
+  if (!printerSettingsPath || !fs.existsSync(printerSettingsPath)) return { ...DEFAULT_PRINTER_SETTINGS };
+  try {
+    const saved = JSON.parse(fs.readFileSync(printerSettingsPath, "utf8"));
+    return {
+      receiptPrinter: typeof saved.receiptPrinter === "string" ? saved.receiptPrinter : "",
+      kitchenPrinter: typeof saved.kitchenPrinter === "string" ? saved.kitchenPrinter : "",
+      barPrinter: typeof saved.barPrinter === "string" ? saved.barPrinter : "",
+      paperWidth: saved.paperWidth === 58 ? 58 : 80,
+      silentReceipts: saved.silentReceipts !== false,
+    };
+  } catch (error) {
+    appendLog(`[impresion:configuracion] ${error.message}`);
+    return { ...DEFAULT_PRINTER_SETTINGS };
+  }
+}
+
+function writePrinterSettings(input) {
+  const settings = {
+    receiptPrinter: typeof input?.receiptPrinter === "string" ? input.receiptPrinter.trim() : "",
+    kitchenPrinter: typeof input?.kitchenPrinter === "string" ? input.kitchenPrinter.trim() : "",
+    barPrinter: typeof input?.barPrinter === "string" ? input.barPrinter.trim() : "",
+    paperWidth: input?.paperWidth === 58 ? 58 : 80,
+    silentReceipts: input?.silentReceipts !== false,
+  };
+  fs.writeFileSync(printerSettingsPath, JSON.stringify(settings, null, 2), "utf8");
+  return settings;
+}
 
 function appendLog(message) {
   if (!logFilePath) return;
@@ -147,7 +190,7 @@ function startServer() {
       ...process.env,
       APP_HTTPS: "false",
       ELECTRON_RUN_AS_NODE: "1",
-      HOSTNAME: SERVER_HOST,
+      HOSTNAME: SERVER_BIND_HOST,
       NODE_ENV: "production",
       NODE_PATH: buildRuntimeModulePath(runtime.serverRoot),
       PORT: String(SERVER_PORT),
@@ -172,17 +215,21 @@ function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
 }
 
-function printJobHtml(job) {
+function printJobHtml(job, paperWidth = 80) {
   const rows = job.items.map((item) => `<div class="item"><b>${escapeHtml(item.quantity)} × ${escapeHtml(item.name)}</b>${item.notes ? `<small>NOTA: ${escapeHtml(item.notes)}</small>` : ""}</div>`).join("");
-  return `<!doctype html><html><head><meta charset="utf-8"><style>@page{margin:3mm}body{font-family:Arial,sans-serif;color:#000;margin:0;font-size:13px}.center{text-align:center}h1{font-size:20px;margin:0 0 5px}.meta{border-bottom:1px dashed #000;padding-bottom:7px;margin-bottom:7px}.item{padding:6px 0;border-bottom:1px dashed #777;font-size:15px}.item small{display:block;margin-top:3px;font-weight:bold}.footer{margin-top:8px;font-size:11px}</style></head><body><div class="center meta"><h1>${escapeHtml(job.stationName)}</h1><b>${escapeHtml(job.location)}</b><br>Pedido #${escapeHtml(job.orderNumber)}</div>${rows}<div class="center footer">${escapeHtml(new Date(job.createdAt).toLocaleString("es-AR"))}<br>Ingresó: ${escapeHtml(job.openedBy)}</div></body></html>`;
+  const coordination = (job.coordination ?? []).map((group) => `<div class="coordination"><b>TAMBIÉN A ${escapeHtml(group.stationType === "BAR" ? "BARRA" : group.stationType === "KITCHEN" ? "COCINA" : group.stationName)}</b>${group.items.map((item) => `<div>+ ${escapeHtml(item.quantity)} × ${escapeHtml(item.name)}${item.notes ? ` · ${escapeHtml(item.notes)}` : ""}</div>`).join("")}</div>`).join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><style>@page{margin:3mm}body{width:${paperWidth}mm;font-family:Arial,sans-serif;color:#000;margin:0;font-size:13px}.center{text-align:center}h1{font-size:20px;margin:0 0 5px}.meta{border-bottom:1px dashed #000;padding-bottom:7px;margin-bottom:7px}.item{padding:6px 0;border-bottom:1px dashed #777;font-size:15px}.item small{display:block;margin-top:3px;font-weight:bold}.coordination{margin-top:8px;padding-top:7px;border-top:1px dashed #777;font-size:10px;color:#444}.coordination b{display:block;margin-bottom:4px;color:#000}.coordination div{margin-top:2px}.footer{margin-top:8px;font-size:11px}</style></head><body><div class="center meta"><h1>${escapeHtml(job.stationName)}</h1><b>${escapeHtml(job.location)}</b><br>Pedido #${escapeHtml(job.orderNumber)}</div>${rows}${coordination}<div class="center footer">${escapeHtml(new Date(job.createdAt).toLocaleString("es-AR"))}<br>Ingresó: ${escapeHtml(job.openedBy)}</div></body></html>`;
 }
 
 async function printKitchenJob(job) {
   const printWindow = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
   try {
-    await printWindow.loadURL(`data:text/html;charset=UTF-8,${encodeURIComponent(printJobHtml(job))}`);
+    const settings = readPrinterSettings();
+    await printWindow.loadURL(`data:text/html;charset=UTF-8,${encodeURIComponent(printJobHtml(job, settings.paperWidth))}`);
     const printers = await printWindow.webContents.getPrintersAsync();
-    const configuredName = job.stationType === "BAR" ? process.env.QUERCUS_BAR_PRINTER : process.env.QUERCUS_KITCHEN_PRINTER;
+    const configuredName = job.stationType === "BAR"
+      ? settings.barPrinter || process.env.QUERCUS_BAR_PRINTER
+      : settings.kitchenPrinter || process.env.QUERCUS_KITCHEN_PRINTER;
     const printer = configuredName ? printers.find((candidate) => candidate.name.toLocaleLowerCase() === configuredName.toLocaleLowerCase()) : printers.find((candidate) => candidate.isDefault);
     if (configuredName && !printer) throw new Error(`No se encontró la ticketera configurada: ${configuredName}`);
     await new Promise((resolve, reject) => printWindow.webContents.print({ silent: true, printBackground: true, deviceName: printer?.name }, (success, reason) => success ? resolve() : reject(new Error(reason || "La impresión fue rechazada"))));
@@ -190,6 +237,81 @@ async function printKitchenJob(job) {
   } finally {
     if (!printWindow.isDestroyed()) printWindow.destroy();
   }
+}
+
+function printerWebPreferences() {
+  return {
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    preload: path.join(__dirname, "preload.cjs"),
+  };
+}
+
+async function availablePrinters(webContents) {
+  const printers = await webContents.getPrintersAsync();
+  return printers.map((printer) => ({
+    name: printer.name,
+    displayName: printer.displayName || printer.name,
+    isDefault: Boolean(printer.isDefault),
+    status: printer.status,
+  }));
+}
+
+function resolvePrinter(printers, configuredName) {
+  if (!configuredName) return printers.find((printer) => printer.isDefault) ?? null;
+  return printers.find((printer) => printer.name.toLocaleLowerCase() === configuredName.toLocaleLowerCase()) ?? null;
+}
+
+async function printWebContents(webContents, configuredName, silent) {
+  const printers = await webContents.getPrintersAsync();
+  const printer = resolvePrinter(printers, configuredName);
+  if (configuredName && !printer) throw new Error(`No se encontró la impresora configurada: ${configuredName}`);
+  await new Promise((resolve, reject) => webContents.print({
+    silent,
+    printBackground: true,
+    deviceName: printer?.name,
+  }, (success, reason) => success ? resolve() : reject(new Error(reason || "La impresión fue rechazada"))));
+  return printer?.name || "impresora predeterminada";
+}
+
+function testPrintHtml(role, paperWidth) {
+  const label = role === "receipt" ? "RECIBOS" : role === "kitchen" ? "COCINA" : "BARRA";
+  return `<!doctype html><html><head><meta charset="utf-8"><style>@page{margin:3mm}body{width:${paperWidth}mm;margin:0;font-family:Arial,sans-serif;color:#000;text-align:center}h1{font-size:20px;margin:0 0 8px}.line{border-top:1px dashed #000;margin:10px 0}p{font-size:12px;margin:5px 0}</style></head><body><h1>PRUEBA ${label}</h1><div class="line"></div><p>La impresora está conectada correctamente.</p><p>${escapeHtml(new Date().toLocaleString("es-AR"))}</p><div class="line"></div></body></html>`;
+}
+
+function registerPrinterHandlers() {
+  ipcMain.handle("printers:list", async (event) => availablePrinters(event.sender));
+  ipcMain.handle("printers:get-settings", () => readPrinterSettings());
+  ipcMain.handle("printers:save-settings", async (event, input) => {
+    const printers = await availablePrinters(event.sender);
+    const names = new Set(printers.map((printer) => printer.name));
+    for (const name of [input?.receiptPrinter, input?.kitchenPrinter, input?.barPrinter]) {
+      if (name && !names.has(name)) throw new Error(`La impresora ${name} ya no está disponible.`);
+    }
+    const saved = writePrinterSettings(input);
+    appendLog("Configuración de impresoras actualizada.");
+    return saved;
+  });
+  ipcMain.handle("printers:test", async (event, role) => {
+    const settings = readPrinterSettings();
+    const configuredName = role === "receipt" ? settings.receiptPrinter : role === "kitchen" ? settings.kitchenPrinter : settings.barPrinter;
+    const testWindow = new BrowserWindow({ show: false, webPreferences: printerWebPreferences() });
+    try {
+      await testWindow.loadURL(`data:text/html;charset=UTF-8,${encodeURIComponent(testPrintHtml(role, settings.paperWidth))}`);
+      const printerName = await printWebContents(testWindow.webContents, configuredName, true);
+      appendLog(`Página de prueba enviada a ${printerName} (${role}).`);
+      return { printerName };
+    } finally {
+      if (!testWindow.isDestroyed()) testWindow.destroy();
+    }
+  });
+  ipcMain.handle("printers:print-receipt", async (event) => {
+    const settings = readPrinterSettings();
+    const printerName = await printWebContents(event.sender, settings.receiptPrinter, settings.silentReceipts);
+    appendLog(`Recibo enviado a ${printerName}.`);
+    return { printerName };
+  });
 }
 
 function pollKitchenPrintJobs() {
@@ -240,9 +362,7 @@ function secureWebContents(webContents) {
           autoHideMenuBar: true,
           backgroundColor: "#ffffff",
           webPreferences: {
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
+            ...printerWebPreferences(),
           },
         },
       };
@@ -306,11 +426,7 @@ function createMainWindow() {
     autoHideMenuBar: true,
     backgroundColor: "#101715",
     title: "Quercus",
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
+    webPreferences: printerWebPreferences(),
   });
 
   secureWebContents(mainWindow.webContents);
@@ -334,11 +450,13 @@ function showStartupError(error) {
 
 async function startApplication() {
   logFilePath = path.join(app.getPath("userData"), "quercus-server.log");
+  printerSettingsPath = path.join(app.getPath("userData"), "printer-settings.json");
   fs.mkdirSync(path.dirname(logFilePath), { recursive: true });
   appendLog(`Inicio de Quercus Desktop ${app.getVersion()}`);
   printToken = `${Date.now()}-${Math.random().toString(36).slice(2)}-${process.pid}`;
 
   Menu.setApplicationMenu(null);
+  registerPrinterHandlers();
   createMainWindow();
 
   try {

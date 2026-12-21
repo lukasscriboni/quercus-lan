@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, ChevronRight, History, LoaderCircle, PackagePlus, Plus, Search, TriangleAlert, Truck, UserRound, X } from "lucide-react";
 import { useAppUser } from "@/components/app-shell";
+import { MoneyInput } from "@/components/money-input";
 import { ProductSearchModeControl, useProductSearchMode } from "@/components/product-search-mode";
 
 type StockRow = { id: string; warehouseId: string; quantity: string; minimum: string; version: number };
@@ -129,8 +130,8 @@ function ReceiptProductModal({ categories, close, saved }: { categories: Categor
           <label><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Código de barras</span><input maxLength={80} className="field" value={barcode} onChange={(event) => setBarcode(event.target.value)} placeholder="Opcional" /></label>
           <label><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Categoría</span><select className="field" value={categoryId} onChange={(event) => setCategoryId(event.target.value)}><option value="">Sin categoría</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
           <label><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Unidad</span><select className="field" value={unit} onChange={(event) => setUnit(event.target.value)}><option value="UNIT">Unidad</option><option value="GRAM">Gramo</option><option value="KILOGRAM">Kilogramo</option><option value="MILLILITER">Mililitro</option><option value="LITER">Litro</option></select></label>
-          <label><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Costo</span><input type="number" min="0" step="0.01" className="field" value={cost} onChange={(event) => setCost(event.target.value)} placeholder="0" /></label>
-          <label><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Precio de venta</span><input type="number" min="0" step="0.01" className="field" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="0" /></label>
+          <label><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Costo</span><MoneyInput min="0" step="0.01" value={cost} onChange={(event) => setCost(event.target.value)} placeholder="0" /></label>
+          <label><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Precio de venta</span><MoneyInput min="0" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="0" /></label>
         </div>
         {error && <div className="mt-4 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-[#ffb4a5]">{error}</div>}
         <div className="mt-6 flex justify-end gap-3"><button type="button" disabled={busy} onClick={close} className="button-secondary">Cancelar</button><button disabled={busy} className="button-primary">{busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <PackagePlus className="h-4 w-4" />}{busy ? "Guardando…" : "Agregar producto"}</button></div>

@@ -44,6 +44,8 @@ type TableServicePanelProps = {
   interactive: boolean;
   productHost: HTMLElement | null;
   close: () => void;
+  closeLabel?: string;
+  emptyDescription?: string;
   floorChanged: () => void;
   canCharge: boolean;
   paymentCompleted: (message: string) => void;
@@ -89,7 +91,7 @@ function InternalTableLabel({ orderId, initialValue, onError }: { orderId: strin
   return <input aria-label="Nota interna de la mesa" title="Solo visible en la atención de esta mesa" maxLength={80} value={value} onChange={(event) => setValue(event.target.value)} onBlur={() => void save()} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} placeholder="Nota:" className="min-w-0 w-40 rounded-lg border border-line bg-ink px-2.5 py-1.5 text-xs text-cream outline-none placeholder:text-[#777777] focus:border-[#888888]" />;
 }
 
-export const TableServicePanel = forwardRef<TableServicePanelHandle, TableServicePanelProps>(function TableServicePanel({ table, interactive, productHost, close, floorChanged, canCharge, paymentCompleted, tableReleased }, ref) {
+export const TableServicePanel = forwardRef<TableServicePanelHandle, TableServicePanelProps>(function TableServicePanel({ table, interactive, productHost, close, closeLabel = "Volver al plano", emptyDescription = "Tocá una mesa del plano. Su cuenta y sus consumiciones aparecerán acá.", floorChanged, canCharge, paymentCompleted, tableReleased }, ref) {
   const [account, setAccount] = useState<Account | null>(null);
   const [products, setProducts] = useState<CatalogProduct[]>([]);
   const [query, setQuery] = useState("");
@@ -198,13 +200,13 @@ export const TableServicePanel = forwardRef<TableServicePanelHandle, TableServic
       setCatalogLoading(false);
       return;
     }
-    if (searchMode === "barcode") {
+    if (!query.trim()) {
       catalogRequest.current += 1;
       setProducts([]);
       setCatalogLoading(false);
       return;
     }
-    const timer = window.setTimeout(() => loadCatalog(query), 220);
+    const timer = window.setTimeout(() => loadCatalog(query), searchMode === "barcode" ? 100 : 220);
     return () => window.clearTimeout(timer);
   }, [loadCatalog, query, searchMode, tableId]);
 
@@ -319,6 +321,7 @@ export const TableServicePanel = forwardRef<TableServicePanelHandle, TableServic
           paymentMethodId: input.paymentMethodId,
           discountType: input.discountType,
           discountValue: input.discountValue,
+          fiscal: input.fiscal,
         }),
       });
       paymentCompleted(`${table?.name ?? "Mesa"} cobrada con ${payload.payment.paymentMethod}`);
@@ -374,7 +377,7 @@ export const TableServicePanel = forwardRef<TableServicePanelHandle, TableServic
   const productPanel = account ? (
             <section className="flex h-full min-h-0 flex-col">
               <div className="border-b border-line p-3">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-black">Agregar productos</p><p className="mt-0.5 text-[10px] text-[#787878]">Buscá y sumá consumiciones</p></div><span className="pill bg-ink text-[#969696]">{itemCount.toLocaleString("es-AR")} en cuenta</span><button type="button" onClick={close} className="rounded-lg border border-line px-2.5 py-1.5 text-[10px] font-bold text-[#a4a4a4] hover:text-cream">Volver al plano</button></div>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-black">Agregar productos</p><p className="mt-0.5 text-[10px] text-[#787878]">Buscá y sumá consumiciones</p></div><span className="pill bg-ink text-[#969696]">{itemCount.toLocaleString("es-AR")} en cuenta</span><button type="button" onClick={close} className="rounded-lg border border-line px-2.5 py-1.5 text-[10px] font-bold text-[#a4a4a4] hover:text-cream">{closeLabel}</button></div>
                 <ProductSearchModeControl mode={searchMode} />
                 <div className="relative"><Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#727272]" /><input ref={searchInputRef} className="field py-2.5 pl-10 pr-10" value={query} onChange={(event) => { catalogRequest.current += 1; setProducts([]); setQuery(event.target.value); if (!event.target.value.trim()) setCatalogLoading(false); }} onKeyDown={(event) => { if (event.key !== "Enter") return; event.preventDefault(); event.stopPropagation(); void handleProductSearchEnter(); }} placeholder={searchMode === "barcode" ? "Escaneá o escribí el código de barras y presioná Enter…" : "Escribí el nombre del producto…"} autoComplete="off" />{catalogLoading && <LoaderCircle className="absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-amber" />}</div>
                 {query.trim() && !catalogLoading && products.length === 1 && !requested && <p className="mt-2 text-[10px] font-bold uppercase tracking-[.12em] text-mint">Enter · agregar {products[0].name}</p>}
@@ -406,13 +409,13 @@ export const TableServicePanel = forwardRef<TableServicePanelHandle, TableServic
     <aside className="surface flex h-[740px] min-h-0 flex-col overflow-hidden xl:sticky xl:top-5">
       {!table ? (
         <div className="grid h-full place-items-center p-7 text-center">
-          <div><div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl border border-line bg-ink text-[#707070]"><ReceiptText className="h-7 w-7" /></div><p className="eyebrow mb-2 mt-5">Atención de mesa</p><h2 className="text-xl font-black">Seleccioná una mesa</h2><p className="mx-auto mt-2 max-w-[250px] text-sm leading-relaxed text-[#888888]">Tocá una mesa del plano. Su cuenta y sus consumiciones aparecerán acá.</p></div>
+          <div><div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl border border-line bg-ink text-[#707070]"><ReceiptText className="h-7 w-7" /></div><p className="eyebrow mb-2 mt-5">Atención de mesa</p><h2 className="text-xl font-black">Seleccioná una mesa</h2><p className="mx-auto mt-2 max-w-[250px] text-sm leading-relaxed text-[#888888]">{emptyDescription}</p></div>
         </div>
       ) : <>
         <header className="flex items-center gap-3 border-b border-line p-4">
           <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber/10 text-amber"><ReceiptText className="h-5 w-5" /></div>
           <div className="min-w-0 flex-1"><p className="eyebrow mb-0.5">Atención de mesa</p><div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-lg font-black">{table.name}{account ? ` · #${account.number}` : ""}</h2>{account && (interactive ? <InternalTableLabel key={account.id} orderId={account.id} initialValue={account.internalLabel} onError={setError} /> : account.internalLabel ? <span className="rounded-lg border border-line bg-ink px-2.5 py-1.5 text-xs text-[#aaa]">{account.internalLabel}</span> : null)}</div>{account && <p className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-[#868686]"><Clock3 className="h-3 w-3" />{time.format(new Date(account.openedAt))} · {elapsed} min</p>}</div>
-          <button type="button" onClick={close} disabled={busy} title="Cerrar mesa" className="rounded-xl border border-line p-2.5 text-[#929292] hover:text-cream"><X className="h-4 w-4" /></button>
+          <button type="button" onClick={close} disabled={busy} title="Cerrar panel" className="rounded-xl border border-line p-2.5 text-[#929292] hover:text-cream"><X className="h-4 w-4" /></button>
         </header>
 
         {error && <div className="mx-3 mt-3 flex items-start justify-between gap-2 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2.5 text-xs font-semibold text-[#ffb4a5]"><span>{error}</span><button onClick={() => setError("")}><X className="h-4 w-4" /></button></div>}
@@ -446,7 +449,7 @@ export const TableServicePanel = forwardRef<TableServicePanelHandle, TableServic
     </aside>
     {interactive && productHost && productPanel && createPortal(productPanel, productHost)}
     {showCancelAccount && account && table && <div className="fixed inset-0 z-[70] grid place-items-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && !busy && setShowCancelAccount(false)}><div role="alertdialog" aria-modal="true" aria-labelledby="cancel-table-account-title" className="surface w-full max-w-md p-5 sm:p-6"><div className="mb-5 flex items-start justify-between"><div><p className="eyebrow mb-1">Apertura accidental</p><h2 id="cancel-table-account-title" className="text-2xl font-black">Liberar “{table.name}”</h2></div><button type="button" disabled={busy} onClick={() => setShowCancelAccount(false)} className="rounded-xl border border-line p-2 text-[#929292]"><X className="h-4 w-4" /></button></div><div className="rounded-xl border border-danger/25 bg-danger/10 p-4 text-sm leading-relaxed text-[#e8c0b7]">Se cancelará la cuenta <strong>#{account.number}</strong> vacía y la mesa volverá a figurar como <strong>Libre</strong>.</div><p className="mt-3 text-xs leading-relaxed text-[#888888]">La cuenta cancelada quedará registrada en el historial para mantener la trazabilidad.</p><div className="mt-6 flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => setShowCancelAccount(false)} className="button-secondary">Volver</button><button type="button" disabled={busy} onClick={cancelEmptyAccount} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-danger px-4 py-2.5 text-sm font-black text-[#141414] transition hover:bg-[#ff8b73] disabled:opacity-50">{busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Undo2 className="h-4 w-4" />}Liberar mesa</button></div></div></div>}
-    {showCheckout && account && cashInfo?.openShift && <CheckoutDrawer title={table?.name ?? `Pedido #${account.number}`} subtitle={`Pedido #${account.number} · ${account.guestCount} ${account.guestCount === 1 ? "persona" : "personas"}`} subtotal={Number(account.subtotal)} methods={cashInfo.paymentMethods} items={account.items.map((item) => ({ id: item.id, name: item.name, quantity: Number(item.quantity), total: Number(item.total) }))} close={() => setShowCheckout(false)} confirm={payAccount} />}
+    {showCheckout && account && cashInfo?.openShift && <CheckoutDrawer title={table?.name ?? `Pedido #${account.number}`} subtitle={`Pedido #${account.number} · ${account.guestCount} ${account.guestCount === 1 ? "persona" : "personas"}`} subtotal={Number(account.subtotal)} methods={cashInfo.paymentMethods} items={account.items.map((item) => ({ id: item.id, productId: item.productId, name: item.name, quantity: Number(item.quantity), total: Number(item.total) }))} close={() => setShowCheckout(false)} confirm={payAccount} />}
     </>
   );
 });

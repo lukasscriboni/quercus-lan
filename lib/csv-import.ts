@@ -162,7 +162,6 @@ export function prepareRows(rows: Record<string, string>[], mapping: ColumnMappi
   const prepared: PreparedRow[] = [];
   const errors: RowError[] = [];
   const seenSku = new Map<string, number>();
-  const seenBarcode = new Map<string, number>();
   const fields = Object.fromEntries(IMPORT_FIELDS.map((field) => [field, sourceFor(mapping, field)])) as Record<ImportField, string | undefined>;
 
   rows.forEach((raw, index) => {
@@ -187,7 +186,7 @@ export function prepareRows(rows: Record<string, string>[], mapping: ColumnMappi
       [price === null || price < 0, "Precio inválido"],
       [price !== null && price >= 0 && !isValidProductPrice(price), "El precio debe ser un múltiplo de $100"],
       [cost === null || cost < 0, "Costo inválido"],
-      [stock === null || (stock !== undefined && stock < 0), "Stock negativo o inválido"],
+      [stock === null, "Stock inválido"],
       [minimum === null || minimum < 0, "Stock mínimo inválido"],
       [taxRate === null || taxRate < 0 || taxRate > 100, "IVA inválido"],
     ] as const;
@@ -204,12 +203,7 @@ export function prepareRows(rows: Record<string, string>[], mapping: ColumnMappi
       errors.push({ rowNumber, message: `SKU duplicado; también aparece en la fila ${seenSku.get(normalizedSku)}`, rawData: raw });
       return;
     }
-    if (barcode && seenBarcode.has(barcode)) {
-      errors.push({ rowNumber, message: `Código de barras duplicado; también aparece en la fila ${seenBarcode.get(barcode)}`, rawData: raw });
-      return;
-    }
     if (normalizedSku) seenSku.set(normalizedSku, rowNumber);
-    if (barcode) seenBarcode.set(barcode, rowNumber);
 
     prepared.push({
       rowNumber,

@@ -30,7 +30,7 @@ pnpm build
 pnpm start
 ```
 
-El servidor escucha en `0.0.0.0:3000`. En la misma PC se abre `http://localhost:3000`; desde otra terminal se usa `http://IP-DEL-SERVIDOR:3000`.
+El servidor escucha en toda la red local. En la misma PC se abre `http://localhost:3000`; desde un celular u otra terminal conectada al mismo Wi-Fi se usa `http://IP-DEL-SERVIDOR:3000`. La aplicación de escritorio instalada utiliza el puerto `3210`, por lo que desde otro dispositivo se accede con `http://IP-DEL-SERVIDOR:3210`.
 
 ## Usuarios iniciales
 

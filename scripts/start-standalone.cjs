@@ -23,7 +23,7 @@ if (fs.existsSync(packageStore)) {
   }
 }
 
-process.env.HOSTNAME = "127.0.0.1";
+process.env.HOSTNAME = "0.0.0.0";
 process.env.NODE_ENV = "production";
 process.env.NODE_PATH = [...modulePaths, process.env.NODE_PATH].filter(Boolean).join(path.delimiter);
 process.env.PORT = "3000";

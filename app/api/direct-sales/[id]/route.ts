@@ -9,7 +9,9 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   const auth = await requireApiUser(PERMISSIONS.ORDERS_WRITE);
   if ("error" in auth) return auth.error;
   const { id } = await context.params;
-  const version = Number(new URL(request.url).searchParams.get("version"));
+  const searchParams = new URL(request.url).searchParams;
+  const version = Number(searchParams.get("version"));
+  const closingNote = searchParams.get("closingNote")?.trim().slice(0, 80) || null;
   if (!Number.isInteger(version) || version < 1) return Response.json({ error: "La versión de la venta no es válida" }, { status: 400 });
 
   try {
@@ -36,7 +38,13 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
       }
       const changed = await tx.order.updateMany({
         where: { id: order.id, version, status: { in: [OrderStatus.OPEN, OrderStatus.IN_PROGRESS, OrderStatus.READY] } },
-        data: { status: OrderStatus.CANCELLED, closedAt: new Date(), version: { increment: 1 } },
+        data: {
+          status: OrderStatus.CANCELLED,
+          notes: closingNote || order.internalLabel?.trim() || order.notes,
+          internalLabel: null,
+          closedAt: new Date(),
+          version: { increment: 1 },
+        },
       });
       if (changed.count !== 1) throw new Error("CONFLICT");
       await tx.orderItem.updateMany({ where: { orderId: order.id }, data: { status: OrderItemStatus.CANCELLED } });
@@ -52,7 +60,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
           entityType: "Order",
           entityId: order.id,
           before: { number: order.number, status: order.status, total: order.total.toString(), version: order.version },
-          after: { status: OrderStatus.CANCELLED },
+          after: { status: OrderStatus.CANCELLED, notes: closingNote || order.internalLabel?.trim() || order.notes },
         },
       });
       return { orderId: order.id, stockChanged };

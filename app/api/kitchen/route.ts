@@ -1,7 +1,7 @@
 import { KitchenStationType, KitchenTicketStatus, OrderStatus } from "@prisma/client";
 import { requireApiUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { ACTIVE_KITCHEN_TICKET_STATUSES } from "@/lib/kitchen";
+import { ACTIVE_KITCHEN_TICKET_STATUSES, summarizeKitchenCoordination } from "@/lib/kitchen";
 import { PERMISSIONS } from "@/lib/permissions";
 
 export async function GET(request: Request) {
@@ -49,6 +49,31 @@ export async function GET(request: Request) {
     }),
   ]);
 
+  const companionType = stationType === KitchenStationType.KITCHEN ? KitchenStationType.BAR : stationType === KitchenStationType.BAR ? KitchenStationType.KITCHEN : null;
+  const companionRows = companionType && tickets.length > 0 ? await db.kitchenTicketItem.findMany({
+    where: {
+      kitchenTicket: {
+        orderId: { in: [...new Set(tickets.map((ticket) => ticket.orderId))] },
+        status: { not: KitchenTicketStatus.CANCELLED },
+        kitchenStation: { type: companionType },
+      },
+      orderItem: { status: { not: "CANCELLED" } },
+    },
+    include: {
+      kitchenTicket: { select: { orderId: true, kitchenStation: { select: { id: true, name: true, type: true } } } },
+      orderItem: { select: { nameSnapshot: true, notes: true } },
+    },
+  }) : [];
+  const coordination = summarizeKitchenCoordination(companionRows.map((row) => ({
+    orderId: row.kitchenTicket.orderId,
+    stationId: row.kitchenTicket.kitchenStation.id,
+    stationType: row.kitchenTicket.kitchenStation.type,
+    stationName: row.kitchenTicket.kitchenStation.name,
+    itemName: row.orderItem.nameSnapshot,
+    quantity: row.quantity.toString(),
+    notes: row.orderItem.notes,
+  })));
+
   return Response.json({
     stations,
     tickets: tickets.map((ticket) => ({
@@ -62,6 +87,7 @@ export async function GET(request: Request) {
       deliveredAt: ticket.deliveredAt,
       station: ticket.kitchenStation,
       order: ticket.order,
+      coordination: coordination.get(ticket.orderId) ?? [],
       items: ticket.items.map((item) => ({
         id: item.id,
         orderItemId: item.orderItem.id,

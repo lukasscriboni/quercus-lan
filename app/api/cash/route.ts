@@ -3,6 +3,7 @@ import { requireApiUser } from "@/lib/auth";
 import { summarizeCashShift } from "@/lib/cash";
 import { db } from "@/lib/db";
 import { PERMISSIONS } from "@/lib/permissions";
+import { ensureDefaultPaymentMethods } from "@/lib/payment-methods";
 
 const pendingStatuses = [OrderStatus.OPEN, OrderStatus.IN_PROGRESS, OrderStatus.READY, OrderStatus.BILL_REQUESTED];
 
@@ -16,6 +17,8 @@ export async function GET() {
     select: { id: true, name: true },
   });
   if (!branch) return Response.json({ error: "No hay una sucursal configurada" }, { status: 404 });
+
+  await ensureDefaultPaymentMethods(db);
 
   const [registers, methods, openShift, pendingOrders] = await Promise.all([
     db.cashRegister.findMany({
@@ -54,7 +57,7 @@ export async function GET() {
         items: {
           where: { status: { not: OrderItemStatus.CANCELLED } },
           orderBy: { createdAt: "asc" },
-          select: { id: true, nameSnapshot: true, quantity: true, total: true },
+          select: { id: true, productId: true, nameSnapshot: true, quantity: true, total: true },
         },
         diningTable: { select: { id: true, name: true, sector: { select: { name: true } } } },
       },
@@ -118,6 +121,7 @@ export async function GET() {
       total: order.total.toString(),
       items: order.items.map((item) => ({
         id: item.id,
+        productId: item.productId,
         name: item.nameSnapshot,
         quantity: Number(item.quantity),
         total: Number(item.total),

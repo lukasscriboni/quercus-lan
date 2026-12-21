@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckoutDrawer, type CheckoutInput, type CheckoutResult } from "@/components/cash/checkout-drawer";
+import { MoneyInput } from "@/components/money-input";
 import { ProductSearchModeControl, useProductSearchMode } from "@/components/product-search-mode";
 
 type Register = { id: string; name: string };
@@ -64,7 +66,7 @@ type PendingOrder = {
   version: number;
   openedAt: string;
   table: { id: string; name: string; sectorName: string } | null;
-  items: { id: string; name: string; quantity: number; total: number }[];
+  items: { id: string; productId: string; name: string; quantity: number; total: number }[];
 };
 type CashData = {
   branch: { id: string; name: string };
@@ -91,6 +93,23 @@ const statusLabel: Record<PendingOrder["status"], string> = {
   READY: "Lista",
   BILL_REQUESTED: "Pide cuenta",
 };
+
+const banknotes = [
+  { value: 20_000, image: "/banknotes/clean/20000.jpg", position: "center", scale: 1 },
+  { value: 10_000, image: "/banknotes/clean/10000.jpg", position: "center", scale: 1 },
+  { value: 2_000, image: "/banknotes/clean/2000.jpg", position: "center", scale: 1 },
+  { value: 1_000, image: "/banknotes/clean/1000.jpg", position: "center", scale: 1 },
+  { value: 500, image: "/banknotes/clean/500.jpg", position: "center bottom", scale: 1.08 },
+  { value: 200, image: "/banknotes/clean/200.jpg", position: "center bottom", scale: 1.08 },
+  { value: 100, image: "/banknotes/clean/100-front.jpg", position: "center", scale: 1 },
+  { value: 50, image: "/banknotes/clean/50-front.jpg", position: "center", scale: 1 },
+  { value: 20, image: "/banknotes/clean/20.jpg", position: "center", scale: 1.02 },
+  { value: 10, image: "/banknotes/clean/10.jpg", position: "center", scale: 1.02 },
+] as const;
+
+function emptyBanknoteCounts() {
+  return Object.fromEntries(banknotes.map((banknote) => [banknote.value, "0"])) as Record<number, string>;
+}
 
 function balanceLabel(value: number) {
   if (Math.abs(value) < 0.005) return "Sin diferencia";
@@ -122,9 +141,11 @@ export default function CashPage() {
   const [movementReason, setMovementReason] = useState("");
   const [showMovement, setShowMovement] = useState(false);
   const [showClose, setShowClose] = useState(false);
-  const [closingAmount, setClosingAmount] = useState("0");
+  const [banknoteCounts, setBanknoteCounts] = useState<Record<number, string>>(emptyBanknoteCounts);
+  const [cashOther, setCashOther] = useState("0");
   const [virtualClosingAmount, setVirtualClosingAmount] = useState("0");
   const [checkoutOrder, setCheckoutOrder] = useState<PendingOrder | null>(null);
+  const closingAmount = useMemo(() => banknotes.reduce((total, banknote) => total + banknote.value * Math.max(0, Number(banknoteCounts[banknote.value]) || 0), 0) + Math.max(0, Number(cashOther) || 0), [banknoteCounts, cashOther]);
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
@@ -187,7 +208,7 @@ export default function CashPage() {
         method: "PUT",
         body: JSON.stringify({ version: data.openShift.version, closingAmount, virtualClosingAmount }),
       });
-      setShowClose(false); setClosingAmount(""); setVirtualClosingAmount(""); setNotice(`Caja cerrada · reporte generado · ${balanceLabel(Number(payload.shift.totalDifference))}`); await load(true);
+      setShowClose(false); setBanknoteCounts(emptyBanknoteCounts()); setCashOther("0"); setVirtualClosingAmount("0"); setNotice(`Caja cerrada · reporte generado · ${balanceLabel(Number(payload.shift.totalDifference))}`); await load(true);
     } catch (caught) { setError(caught instanceof Error ? caught.message : "No se pudo cerrar la caja"); await load(true); }
     finally { setBusy(false); }
   }
@@ -203,6 +224,7 @@ export default function CashPage() {
           paymentMethodId: input.paymentMethodId,
           discountType: input.discountType,
           discountValue: input.discountValue,
+          fiscal: input.fiscal,
         }),
       });
       setCheckoutOrder(null);
@@ -236,7 +258,7 @@ export default function CashPage() {
           <form onSubmit={openShift} className="surface h-fit p-5 sm:p-6">
             <p className="eyebrow mb-1">Inicio de jornada</p><h2 className="text-xl font-black">Abrir turno</h2>
             <label className="mt-5 block"><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Caja</span><select className="field" required value={registerId} onChange={(event) => setRegisterId(event.target.value)}>{data?.registers.map((register) => <option key={register.id} value={register.id}>{register.name}</option>)}</select></label>
-            <label className="mt-4 block"><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Efectivo inicial</span><input type="number" min="0" step="0.01" required className="field" value={openingAmount} onChange={(event) => setOpeningAmount(event.target.value)} /></label>
+            <label className="mt-4 block"><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Efectivo inicial</span><MoneyInput min="0" step="0.01" required value={openingAmount} onChange={(event) => setOpeningAmount(event.target.value)} /></label>
             <button disabled={busy || !registerId} className="button-primary mt-6 w-full">{busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <WalletCards className="h-4 w-4" />}Abrir caja</button>
           </form>
         </div>
@@ -244,7 +266,7 @@ export default function CashPage() {
         <>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-mint/25 bg-mint/5 p-4">
             <div className="flex items-center gap-3"><span className="live-dot h-3 w-3 rounded-full bg-mint" /><div><p className="font-black">{data.openShift.registerName} · turno abierto</p><p className="mt-0.5 text-xs text-[#888888]">Desde {dateTime.format(new Date(data.openShift.openedAt))} · {data.openShift.openedBy.displayName}</p></div></div>
-            <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setShowMovement(true)} className="button-secondary"><CircleDollarSign className="h-4 w-4" />Nuevo movimiento</button><button type="button" onClick={() => { setClosingAmount("0"); setVirtualClosingAmount("0"); setShowClose(true); }} className="button-secondary text-amber"><LockKeyhole className="h-4 w-4" />Cerrar caja</button></div>
+            <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setShowMovement(true)} className="button-secondary"><CircleDollarSign className="h-4 w-4" />Nuevo movimiento</button><button type="button" onClick={() => { setBanknoteCounts(emptyBanknoteCounts()); setCashOther("0"); setVirtualClosingAmount("0"); setShowClose(true); }} className="button-secondary text-amber"><LockKeyhole className="h-4 w-4" />Cerrar caja</button></div>
           </div>
 
           <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -271,13 +293,13 @@ export default function CashPage() {
         </>
       )}
 
-      {showMovement && data?.openShift && <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && !busy && setShowMovement(false)}><form onSubmit={addMovement} className="surface w-full max-w-md p-5 sm:p-6"><div className="flex items-start justify-between"><div><p className="eyebrow mb-1">Caja abierta</p><h2 className="text-2xl font-black">Nuevo movimiento</h2></div><button type="button" disabled={busy} onClick={() => setShowMovement(false)} className="rounded-xl border border-line p-2 text-[#929292]"><X className="h-4 w-4" /></button></div><label className="mt-5 block"><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Tipo</span><select className="field" value={movementType} onChange={(event) => setMovementType(event.target.value as typeof movementType)}><option value="INCOME">Ingreso de efectivo</option><option value="EXPENSE">Gasto</option><option value="WITHDRAWAL">Retiro de efectivo</option></select></label><label className="mt-4 block"><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Monto</span><input autoFocus type="number" min="0.01" step="0.01" required className="field" value={movementAmount} onChange={(event) => setMovementAmount(event.target.value)} /></label><label className="mt-4 block"><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Motivo</span><input required minLength={3} maxLength={200} className="field" value={movementReason} onChange={(event) => setMovementReason(event.target.value)} placeholder="Ej. Pago a proveedor" /></label><div className="mt-6 flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => setShowMovement(false)} className="button-secondary">Cancelar</button><button disabled={busy} className="button-primary">{busy && <LoaderCircle className="h-4 w-4 animate-spin" />}Registrar</button></div></form></div>}
+      {showMovement && data?.openShift && <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && !busy && setShowMovement(false)}><form onSubmit={addMovement} className="surface w-full max-w-md p-5 sm:p-6"><div className="flex items-start justify-between"><div><p className="eyebrow mb-1">Caja abierta</p><h2 className="text-2xl font-black">Nuevo movimiento</h2></div><button type="button" disabled={busy} onClick={() => setShowMovement(false)} className="rounded-xl border border-line p-2 text-[#929292]"><X className="h-4 w-4" /></button></div><label className="mt-5 block"><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Tipo</span><select className="field" value={movementType} onChange={(event) => setMovementType(event.target.value as typeof movementType)}><option value="INCOME">Ingreso de efectivo</option><option value="EXPENSE">Gasto</option><option value="WITHDRAWAL">Retiro de efectivo</option></select></label><label className="mt-4 block"><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Monto</span><MoneyInput autoFocus min="0.01" step="0.01" required value={movementAmount} onChange={(event) => setMovementAmount(event.target.value)} /></label><label className="mt-4 block"><span className="mb-2 block text-xs font-semibold text-[#a4a4a4]">Motivo</span><input required minLength={3} maxLength={200} className="field" value={movementReason} onChange={(event) => setMovementReason(event.target.value)} placeholder="Ej. Pago a proveedor" /></label><div className="mt-6 flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => setShowMovement(false)} className="button-secondary">Cancelar</button><button disabled={busy} className="button-primary">{busy && <LoaderCircle className="h-4 w-4 animate-spin" />}Registrar</button></div></form></div>}
 
       {checkoutOrder && data?.openShift && <CheckoutDrawer title={checkoutOrder.table?.name ?? `Pedido #${checkoutOrder.number}`} subtitle={`${checkoutOrder.table?.sectorName ?? "Mostrador"} · Pedido #${checkoutOrder.number}`} subtotal={Number(checkoutOrder.subtotal)} methods={data.paymentMethods} items={checkoutOrder.items} close={() => setCheckoutOrder(null)} confirm={(input) => payOrder(checkoutOrder, input)} />}
 
       {showClose && data?.openShift && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && !busy && setShowClose(false)}>
-          <form onSubmit={closeShift} className="surface max-h-[92vh] w-full max-w-lg overflow-y-auto p-5 sm:p-6">
+          <form onSubmit={closeShift} className="surface max-h-[94vh] w-full max-w-6xl overflow-y-auto p-5 sm:p-6">
             <div className="flex items-start justify-between">
               <div><p className="eyebrow mb-1">Fin de turno</p><h2 className="text-2xl font-black">Cerrar caja</h2></div>
               <button type="button" disabled={busy} onClick={() => setShowClose(false)} className="rounded-xl border border-line p-2 text-[#929292]"><X className="h-4 w-4" /></button>
@@ -312,23 +334,47 @@ export default function CashPage() {
               </div>
             )}
 
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <label className="rounded-xl border border-line bg-ink p-4">
-                <span className="block text-xs font-semibold text-[#a4a4a4]">Efectivo declarado</span>
-                <span className="mt-1 block text-[10px] text-[#727272]">Esperado: {money.format(Number(data.openShift.expectedCash))}</span>
-                <input autoFocus type="number" min="0" step="0.01" required className="field mt-3" value={closingAmount} onChange={(event) => setClosingAmount(event.target.value)} placeholder="Ingresá el total" />
-                <span className={`mt-2 block text-xs font-black ${closingAmount === "" ? "text-[#6f6f6f]" : balanceClass(Number(closingAmount) - Number(data.openShift.expectedCash))}`}>{closingAmount === "" ? "Pendiente de declarar" : balanceLabel(Number(closingAmount) - Number(data.openShift.expectedCash))}</span>
-              </label>
+            <div className="mt-3 grid items-start gap-3 lg:grid-cols-[minmax(0,1.7fr)_minmax(280px,.7fr)]">
+              <section className="rounded-xl border border-line bg-ink p-4">
+                <div className="flex flex-wrap items-end justify-between gap-2"><div><span className="block text-xs font-semibold text-[#a4a4a4]">Conteo de efectivo</span><span className="mt-1 block text-[10px] text-[#727272]">Esperado: {money.format(Number(data.openShift.expectedCash))}</span></div><div className="text-right"><span className="block text-[10px] font-bold uppercase tracking-wider text-[#757575]">Efectivo declarado</span><strong className="mt-1 block text-xl text-[#eeeeee]">{money.format(closingAmount)}</strong></div></div>
+                <div className="mt-4 grid grid-cols-2 gap-2 xl:grid-cols-3">
+                  {banknotes.map((banknote) => {
+                    const count = Math.max(0, Number(banknoteCounts[banknote.value]) || 0);
+                    return <div key={banknote.value} className="rounded-xl border border-line bg-[#171717] p-2.5">
+                      <BanknoteImage banknote={banknote} />
+                      <div className="mt-2 grid grid-cols-[34px_minmax(46px,1fr)_34px] items-center overflow-hidden rounded-lg border border-line bg-ink">
+                        <button type="button" aria-label={`Restar billete de ${banknote.value}`} className="grid h-9 place-items-center text-[#969696] hover:bg-panel hover:text-white" onClick={() => setBanknoteCounts((current) => ({ ...current, [banknote.value]: String(Math.max(0, count - 1)) }))}><Minus className="h-3.5 w-3.5" /></button>
+                        <input aria-label={`Cantidad de billetes de ${banknote.value}`} className="h-9 min-w-0 border-x border-line bg-transparent text-center text-sm font-black outline-none" inputMode="numeric" value={banknoteCounts[banknote.value]} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { const value = event.target.value.replace(/\D/g, "").slice(0, 6); setBanknoteCounts((current) => ({ ...current, [banknote.value]: value })); }} />
+                        <button type="button" aria-label={`Sumar billete de ${banknote.value}`} className="grid h-9 place-items-center text-[#969696] hover:bg-panel hover:text-white" onClick={() => setBanknoteCounts((current) => ({ ...current, [banknote.value]: String(count + 1) }))}><Plus className="h-3.5 w-3.5" /></button>
+                      </div>
+                      <p className="mt-2 text-right text-[11px] font-bold text-[#9b9b9b]">{money.format(banknote.value * count)}</p>
+                    </div>;
+                  })}
+                </div>
+                <label className="mt-3 grid gap-2 rounded-xl border border-line bg-[#171717] p-3 sm:grid-cols-[1fr_220px] sm:items-center"><span><span className="block text-xs font-bold">Monedas y otros valores</span><span className="mt-0.5 block text-[10px] text-[#777]">Importe que no corresponde a los billetes contados</span></span><MoneyInput min="0" step="0.01" value={cashOther} onChange={(event) => setCashOther(event.target.value)} /></label>
+                <span className={`mt-3 block text-sm font-black ${balanceClass(closingAmount - Number(data.openShift.expectedCash))}`}>{balanceLabel(closingAmount - Number(data.openShift.expectedCash))}</span>
+              </section>
               <label className="rounded-xl border border-line bg-ink p-4">
                 <span className="block text-xs font-semibold text-[#a4a4a4]">Dinero virtual declarado</span>
                 <span className="mt-1 block text-[10px] text-[#727272]">Registrado: {money.format(Number(data.openShift.virtualSales))}</span>
-                <input type="number" min="0" step="0.01" required className="field mt-3" value={virtualClosingAmount} onChange={(event) => setVirtualClosingAmount(event.target.value)} placeholder="Ingresá el total" />
+                <div className="mt-3 grid grid-cols-3 gap-2" aria-label="Visa, Mastercard y Mercado Pago">
+                  <div className="grid h-16 place-items-center rounded-xl border border-line bg-[#181a19]">
+                    <svg role="img" aria-label="Visa" viewBox="0 0 120 48" className="h-8 w-20"><text x="56" y="35" textAnchor="middle" fill="#5677d9" fontFamily="Arial, Helvetica, sans-serif" fontSize="34" fontStyle="italic" fontWeight="900" letterSpacing="-3">VISA</text></svg>
+                  </div>
+                  <div className="grid h-16 place-items-center rounded-xl border border-line bg-[#181a19]">
+                    <svg role="img" aria-label="Mastercard" viewBox="0 0 90 52" className="h-9 w-16"><circle cx="34" cy="26" r="21" fill="#eb001b"/><circle cx="56" cy="26" r="21" fill="#f79e1b"/><path d="M45 8.2a21 21 0 0 1 0 35.6 21 21 0 0 1 0-35.6Z" fill="#ff5f00"/></svg>
+                  </div>
+                  <div className="grid h-16 place-items-center overflow-hidden rounded-xl border border-line bg-[#f4f4f4] p-1.5">
+                    <Image src="/payment-methods/mercado-pago-handshake.png" alt="Mercado Pago" width={231} height={178} className="h-full w-auto object-contain" />
+                  </div>
+                </div>
+                <MoneyInput min="0" step="0.01" required wrapperClassName="mt-3" value={virtualClosingAmount} onChange={(event) => setVirtualClosingAmount(event.target.value)} placeholder="Ingresá el total" />
                 <span className={`mt-2 block text-xs font-black ${virtualClosingAmount === "" ? "text-[#6f6f6f]" : balanceClass(Number(virtualClosingAmount) - Number(data.openShift.virtualSales))}`}>{virtualClosingAmount === "" ? "Pendiente de declarar" : balanceLabel(Number(virtualClosingAmount) - Number(data.openShift.virtualSales))}</span>
               </label>
             </div>
             <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-amber/25 bg-amber/5 px-4 py-3">
               <div><p className="text-[10px] font-bold uppercase tracking-[.14em] text-[#828282]">Resultado total del cierre</p><p className="mt-1 text-[11px] text-[#6f6f6f]">Efectivo más dinero virtual</p></div>
-              {closingAmount !== "" && virtualClosingAmount !== "" ? <strong className={`text-base ${balanceClass((Number(closingAmount) - Number(data.openShift.expectedCash)) + (Number(virtualClosingAmount) - Number(data.openShift.virtualSales)))}`}>{balanceLabel((Number(closingAmount) - Number(data.openShift.expectedCash)) + (Number(virtualClosingAmount) - Number(data.openShift.virtualSales)))}</strong> : <strong className="text-sm text-[#777777]">Pendiente</strong>}
+              {virtualClosingAmount !== "" ? <strong className={`text-base ${balanceClass((closingAmount - Number(data.openShift.expectedCash)) + (Number(virtualClosingAmount) - Number(data.openShift.virtualSales)))}`}>{balanceLabel((closingAmount - Number(data.openShift.expectedCash)) + (Number(virtualClosingAmount) - Number(data.openShift.virtualSales)))}</strong> : <strong className="text-sm text-[#777777]">Pendiente</strong>}
             </div>
             <div className="mt-6 flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => setShowClose(false)} className="button-secondary">Cancelar</button><button disabled={busy} className="button-primary">{busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <LockKeyhole className="h-4 w-4" />}Confirmar cierre</button></div>
           </form>
@@ -336,6 +382,12 @@ export default function CashPage() {
       )}
     </div>
   );
+}
+
+function BanknoteImage({ banknote }: { banknote: (typeof banknotes)[number] }) {
+  return <div role="img" aria-label={`Billete argentino real de ${money.format(banknote.value)}`} className="relative aspect-[2.58/1] w-full overflow-hidden rounded-md border border-white/10 bg-white shadow-[0_3px_12px_rgba(0,0,0,.35)]">
+    <Image src={banknote.image} alt="" fill sizes="(min-width: 1280px) 220px, 45vw" unoptimized className="object-cover" style={{ objectPosition: banknote.position, transform: `scale(${banknote.scale})` }} />
+  </div>;
 }
 
 function SummaryCard({ label, value, icon: Icon, highlight = false }: { label: string; value: string | number; icon: typeof Banknote; highlight?: boolean }) {
@@ -377,8 +429,8 @@ function DirectSaleModal({ shift, methods, close, completed }: { shift: OpenShif
   }, [searchMode]);
 
   useEffect(() => {
-    if (searchMode === "barcode") { setProducts([]); setCatalogLoading(false); return; }
-    const timer = window.setTimeout(() => loadCatalog(query, categoryId), 180);
+    if (!query.trim()) { setProducts([]); setCatalogLoading(false); return; }
+    const timer = window.setTimeout(() => loadCatalog(query, categoryId), searchMode === "barcode" ? 100 : 180);
     return () => window.clearTimeout(timer);
   }, [categoryId, loadCatalog, query, searchMode]);
   useEffect(() => {
@@ -448,6 +500,7 @@ function DirectSaleModal({ shift, methods, close, completed }: { shift: OpenShif
           paymentMethodId: input.paymentMethodId,
           discountType: input.discountType,
           discountValue: input.discountValue,
+          fiscal: input.fiscal,
           items: cartItems.map((item) => ({ productId: item.product.id, quantity: item.quantity })),
         }),
       });
@@ -487,7 +540,7 @@ function DirectSaleModal({ shift, methods, close, completed }: { shift: OpenShif
           </aside>
         </div>
       </div>
-      {showCheckout && <CheckoutDrawer title="Venta directa" subtitle={`${cartItems.reduce((sum, item) => sum + item.quantity, 0)} unidades · Sin mesa`} subtotal={total} methods={methods} items={cartItems.map((item) => ({ id: item.product.id, name: item.product.name, quantity: item.quantity, total: Number(item.product.price) * item.quantity }))} close={() => setShowCheckout(false)} confirm={finishSale} />}
+      {showCheckout && <CheckoutDrawer title="Venta directa" subtitle={`${cartItems.reduce((sum, item) => sum + item.quantity, 0)} unidades · Sin mesa`} subtotal={total} methods={methods} items={cartItems.map((item) => ({ id: item.product.id, productId: item.product.id, name: item.product.name, quantity: item.quantity, total: Number(item.product.price) * item.quantity }))} close={() => setShowCheckout(false)} confirm={finishSale} />}
     </div>
   );
 }

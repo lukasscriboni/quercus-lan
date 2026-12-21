@@ -42,4 +42,12 @@ describe("stock de consumiciones", () => {
     expect(tx.stockMovement.create.mock.calls[0][0].data.quantity.toString()).toBe("1");
     expect(tx.stockMovement.create.mock.calls[0][0].data.type).toBe(StockMovementType.REVERSAL);
   });
+
+  it("permite descontar por debajo de cero", async () => {
+    const tx = directStockTransaction(0);
+    await applyOrderStockDelta(tx as unknown as Prisma.TransactionClient, { ...baseInput, quantityDelta: 2.5 });
+
+    expect(tx.stock.updateMany.mock.calls[0][0].data.quantity.toString()).toBe("-2.5");
+    expect(tx.stockMovement.create.mock.calls[0][0].data.quantity.toString()).toBe("-2.5");
+  });
 });

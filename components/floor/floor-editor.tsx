@@ -386,11 +386,14 @@ export function FloorEditor() {
     const [kind, id] = String(event.active.id).split(":");
     if (kind === "table") {
       const table = findTable(id); if (!table) return;
-      const rect = normalizeFloorRect({ ...table, x: table.x + event.delta.x / FLOOR_EDITOR_SCALE, y: table.y + event.delta.y / FLOOR_EDITOR_SCALE }, { snap, minWidth: 70, minHeight: 60 });
+      // DndContext's modifier already converts the pointer delta from the
+      // scaled editor into floor coordinates. Dividing again here made the
+      // saved position move farther than the object shown while dragging.
+      const rect = normalizeFloorRect({ ...table, x: table.x + event.delta.x, y: table.y + event.delta.y }, { snap, minWidth: 70, minHeight: 60 });
       replaceTable(id, rect); await saveTable(id, rect, table.version);
     } else {
       const element = findElement(id); if (!element) return;
-      const rect = normalizeFloorRect({ ...element, x: element.x + event.delta.x / FLOOR_EDITOR_SCALE, y: element.y + event.delta.y / FLOOR_EDITOR_SCALE }, { snap, minWidth: 30, minHeight: 20 });
+      const rect = normalizeFloorRect({ ...element, x: element.x + event.delta.x, y: element.y + event.delta.y }, { snap, minWidth: 30, minHeight: 20 });
       replaceElement(id, rect); await saveElement(id, rect, element.version);
     }
   }

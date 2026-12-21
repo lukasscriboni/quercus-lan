@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { CanonicalLocalHost } from "@/components/canonical-local-host";
+import { DisableNumberWheel } from "@/components/disable-number-wheel";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -9,5 +10,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="es"><body><CanonicalLocalHost />{children}</body></html>;
+  return <html lang="es"><body><CanonicalLocalHost /><DisableNumberWheel />{children}</body></html>;
 }

@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { ReceiptView } from "@/components/cash/receipt-view";
 import { getCurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { groupSaleLines } from "@/lib/order-item-summary";
 import { PERMISSIONS } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +30,7 @@ export default async function ReceiptPage({
       items: {
         where: { status: { not: OrderItemStatus.CANCELLED } },
         orderBy: { createdAt: "asc" },
-        select: { id: true, nameSnapshot: true, quantity: true, unitPrice: true, total: true },
+        select: { id: true, productId: true, nameSnapshot: true, quantity: true, total: true },
       },
       payments: {
         where: { status: PaymentStatus.COMPLETED },
@@ -42,6 +43,13 @@ export default async function ReceiptPage({
   if (!order) notFound();
 
   const payment = order.payments[0] ?? null;
+  const receiptItems = groupSaleLines(order.items.map((item) => ({
+    id: item.id,
+    productId: item.productId,
+    name: item.nameSnapshot,
+    quantity: item.quantity,
+    total: Number(item.total),
+  })));
   return <ReceiptView autoPrint={query.print === "1"} receipt={{
     id: order.id,
     number: order.number,
@@ -53,12 +61,12 @@ export default async function ReceiptPage({
     cashierName: order.openedBy.displayName,
     paidAt: (payment?.createdAt ?? order.closedAt ?? order.openedAt).toISOString(),
     paymentMethod: payment?.paymentMethod.name ?? "Sin especificar",
-    items: order.items.map((item) => ({
+    items: receiptItems.map((item) => ({
       id: item.id,
-      name: item.nameSnapshot,
-      quantity: Number(item.quantity),
-      unitPrice: Number(item.unitPrice),
-      total: Number(item.total),
+      name: item.name,
+      quantity: item.quantity,
+      unitPrice: item.quantity > 0 ? item.total / item.quantity : 0,
+      total: item.total,
     })),
     subtotal: Number(order.subtotal),
     discount: Number(order.discount),

@@ -69,6 +69,15 @@ describe("preparación de artículos", () => {
     expect(result.errors[0].message).toContain("SKU duplicado");
   });
 
+  it("permite códigos de barras repetidos en productos distintos", () => {
+    const result = prepareRows([
+      { Código: "A1", Barras: "14", Descripción: "Lager", Precio: "1500" },
+      { Código: "A2", Barras: "14", Descripción: "IPA", Precio: "1700" },
+    ], { Código: "sku", Barras: "barcode", Descripción: "name", Precio: "price" });
+    expect(result.errors).toHaveLength(0);
+    expect(result.prepared.map((row) => row.barcode)).toEqual(["14", "14"]);
+  });
+
   it("marca producto sin nombre", () => {
     const result = prepareRows([{ Código: "A1", Descripción: "", Rubro: "", Precio: "1500", Stock: "5" }], mapping);
     expect(result.errors[0].message).toBe("Producto sin nombre");
@@ -79,9 +88,10 @@ describe("preparación de artículos", () => {
     expect(result.errors[0].message).toBe("Precio inválido");
   });
 
-  it("marca stock negativo", () => {
+  it("acepta stock negativo", () => {
     const result = prepareRows([{ Código: "A1", Descripción: "Lager", Rubro: "", Precio: "1500", Stock: "-2" }], mapping);
-    expect(result.errors[0].message).toContain("Stock negativo");
+    expect(result.errors).toHaveLength(0);
+    expect(result.prepared[0].stock).toBe(-2);
   });
 
   it("acepta campos opcionales ausentes", () => {

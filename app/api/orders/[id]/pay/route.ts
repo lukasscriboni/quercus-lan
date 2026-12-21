@@ -9,6 +9,7 @@ import {
 import { z } from "zod";
 import { requireApiUser } from "@/lib/auth";
 import { calculateDiscount } from "@/lib/discount";
+import { createPendingFiscalDocument } from "@/lib/fiscal";
 import { ACTIVE_ORDER_STATUSES, orderDetailsInclude, serializable, serializeOrder } from "@/lib/order-service";
 import { PERMISSIONS } from "@/lib/permissions";
 import { roundDownToPriceStep } from "@/lib/pricing";
@@ -21,6 +22,14 @@ const schema = z.object({
   discountType: z.enum(["NONE", "PERCENT", "FIXED"]).default("NONE"),
   discountValue: z.coerce.number().min(0).max(100_000_000).default(0),
   reference: z.string().trim().max(120).nullable().optional(),
+  closingNote: z.string().trim().max(80).nullable().optional(),
+  fiscal: z.object({
+    issueInvoice: z.boolean().default(false),
+    receiverDocumentType: z.string().trim().max(20).default("DNI"),
+    receiverDocumentNumber: z.string().trim().max(20).default(""),
+    receiverName: z.string().trim().max(160).default(""),
+    receiverTaxCondition: z.string().trim().max(60).default("CONSUMIDOR_FINAL"),
+  }).optional(),
 });
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -62,10 +71,22 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       const beforeTaxRounding = discountResult.total.add(order.tax).toDecimalPlaces(2);
       const finalTotal = parsed.data.discountType === "NONE" ? beforeTaxRounding : roundDownToPriceStep(beforeTaxRounding);
       const appliedDiscount = order.subtotal.add(order.tax).sub(finalTotal);
+      const isDirectSale = order.type === "COUNTER" && !order.currentAccountId;
+      const closingNote = isDirectSale
+        ? (parsed.data.closingNote?.trim() || order.internalLabel?.trim() || order.notes?.trim() || null)
+        : order.notes;
 
       const changed = await tx.order.updateMany({
         where: { id: order.id, version: parsed.data.orderVersion, status: { in: [...ACTIVE_ORDER_STATUSES] } },
-        data: { status: OrderStatus.PAID, discount: appliedDiscount, total: finalTotal, closedAt: new Date(), version: { increment: 1 } },
+        data: {
+          status: OrderStatus.PAID,
+          discount: appliedDiscount,
+          total: finalTotal,
+          notes: closingNote,
+          internalLabel: isDirectSale ? null : order.internalLabel,
+          closedAt: new Date(),
+          version: { increment: 1 },
+        },
       });
       if (changed.count !== 1) throw new Error("ORDER_CONFLICT");
       const shiftChanged = await tx.cashShift.updateMany({
@@ -84,6 +105,20 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           reference: parsed.data.reference || null,
         },
       });
+      const fiscalDocument = parsed.data.fiscal?.issueInvoice ? await createPendingFiscalDocument(tx, {
+        organizationId: auth.user.organizationId,
+        branchId: order.branchId,
+        orderId: order.id,
+        netAmount: finalTotal.sub(order.tax).toDecimalPlaces(2),
+        taxAmount: order.tax,
+        totalAmount: finalTotal,
+        receiver: {
+          documentType: parsed.data.fiscal.receiverDocumentType,
+          documentNumber: parsed.data.fiscal.receiverDocumentNumber,
+          name: parsed.data.fiscal.receiverName,
+          taxCondition: parsed.data.fiscal.receiverTaxCondition,
+        },
+      }) : null;
       await tx.cashMovement.create({
         data: {
           cashShiftId: shift.id,
@@ -109,13 +144,13 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           entityType: "Order",
           entityId: order.id,
           before: { status: order.status, version: order.version },
-          after: { status: OrderStatus.PAID, subtotal: order.subtotal.toString(), discount: appliedDiscount.toString(), total: finalTotal.toString(), paymentMethod: method.name, cashShiftId: shift.id },
+          after: { status: OrderStatus.PAID, subtotal: order.subtotal.toString(), discount: appliedDiscount.toString(), total: finalTotal.toString(), paymentMethod: method.name, cashShiftId: shift.id, notes: closingNote },
           metadata: { paymentId: payment.id, tableId: order.diningTableId, stockUpdatedWithOrderItems: true },
         },
       });
 
       const updated = await tx.order.findUniqueOrThrow({ where: { id: order.id }, include: orderDetailsInclude });
-      return { order: updated, payment, methodName: method.name, tableId: order.diningTableId };
+      return { order: updated, payment, methodName: method.name, tableId: order.diningTableId, fiscalDocument };
     });
 
     publishEvent("orders.changed", { orderId: result.order.id, tableId: result.tableId ?? undefined });
@@ -130,6 +165,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         paymentMethod: result.methodName,
         createdAt: result.payment.createdAt,
       },
+      fiscalDocument: result.fiscalDocument ? { id: result.fiscalDocument.id, status: result.fiscalDocument.status, environment: result.fiscalDocument.environment } : null,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
@@ -140,6 +176,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (message === "SHIFT_CONFLICT") return Response.json({ error: "La caja cambió en otra terminal. Volvé a intentar el cobro." }, { status: 409 });
     if (message === "PAYMENT_METHOD_NOT_FOUND") return Response.json({ error: "El medio de pago no está disponible" }, { status: 404 });
     if (message === "ORDER_CONFLICT") return Response.json({ error: "La cuenta cambió en otra terminal. Revisala antes de cobrar." }, { status: 409 });
+    if (message === "FISCAL_NOT_ENABLED" || message === "FISCAL_CONFIG_INCOMPLETE") return Response.json({ error: "La facturación electrónica todavía no está configurada" }, { status: 409 });
+    if (message === "FISCAL_CERTIFICATE_MISSING") return Response.json({ error: "Falta instalar el certificado ARCA en el servidor" }, { status: 409 });
+    if (message === "FISCAL_RECEIVER_INVALID") return Response.json({ error: "El documento del cliente no es válido" }, { status: 400 });
     return Response.json({ error: "No se pudo completar el cobro. No se registró ningún movimiento." }, { status: 409 });
   }
 }

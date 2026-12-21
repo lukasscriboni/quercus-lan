@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { itemQuantitiesByProduct, sumItemQuantities, summarizePendingKitchenItems } from "../lib/order-item-summary";
+import { groupSaleLines, itemQuantitiesByProduct, sumItemQuantities, summarizePendingKitchenItems } from "../lib/order-item-summary";
 
 describe("resumen de consumiciones", () => {
   it("suma las unidades cargadas aunque estén en líneas distintas", () => {
@@ -21,5 +21,16 @@ describe("resumen de consumiciones", () => {
       { productId: "agua", quantity: "2" },
       { productId: "café", quantity: "3" },
     ])).toEqual({ café: 4, agua: 2 });
+  });
+
+  it("agrupa líneas repetidas del mismo producto en el cobro", () => {
+    expect(groupSaleLines([
+      { id: "línea-1", productId: "producto-14", name: "Pinta clásica", quantity: "1", total: 6000 },
+      { id: "línea-2", productId: "producto-14", name: "Pinta clásica", quantity: "2", total: 12000 },
+      { id: "línea-3", productId: "otro", name: "Pinta clásica", quantity: "1", total: 7000 },
+    ])).toEqual([
+      { id: "línea-1", productId: "producto-14", name: "Pinta clásica", quantity: 3, total: 18000 },
+      { id: "línea-3", productId: "otro", name: "Pinta clásica", quantity: 1, total: 7000 },
+    ]);
   });
 });

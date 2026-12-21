@@ -26,7 +26,6 @@ export async function adjustStock(input: {
     });
     const previous = new Prisma.Decimal(current.quantity);
     const next = previous.add(input.quantity);
-    if (next.isNegative()) throw new Error("El movimiento dejaría el stock en negativo");
     const changed = await tx.stock.updateMany({
       where: { id: current.id, version: current.version },
       data: { quantity: next, version: { increment: 1 } },

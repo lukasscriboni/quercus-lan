@@ -28,7 +28,7 @@ export async function GET() {
                 where: { status: { in: activeOrderStatuses } },
                 orderBy: { openedAt: "desc" },
                 take: 1,
-                select: { id: true, number: true, status: true, guestCount: true, total: true, openedAt: true },
+                select: { id: true, number: true, status: true, guestCount: true, total: true, openedAt: true, internalLabel: true },
               },
               reservations: {
                 where: {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isValidProductPrice } from "../lib/pricing-rules";
+import { calculateMarkupFromPrice, calculatePriceFromCost, isValidProductPrice } from "../lib/pricing-rules";
 import { roundDownToPriceStep, roundToNearestPriceStep } from "../lib/pricing";
 
 describe("precios de productos", () => {
@@ -19,5 +19,11 @@ describe("precios de productos", () => {
   it("redondea precios existentes al múltiplo más cercano", () => {
     expect(roundToNearestPriceStep("1049.99").toString()).toBe("1000");
     expect(roundToNearestPriceStep("1050").toString()).toBe("1100");
+  });
+
+  it("calcula el precio desde el costo y el porcentaje de recargo", () => {
+    expect(calculatePriceFromCost(1000, 50)).toBe(1500);
+    expect(calculatePriceFromCost(1250, 10)).toBe(1400);
+    expect(calculateMarkupFromPrice(1000, 1500)).toBe("50");
   });
 });

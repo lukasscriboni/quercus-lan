@@ -7,6 +7,7 @@ import { useAppUser } from "@/components/app-shell";
 
 type TicketStatus = "NEW" | "PREPARING" | "READY" | "DELIVERED";
 type Station = { id: string; name: string; type: "BAR" | "KITCHEN" | "OTHER" };
+type CoordinationGroup = { stationType: "BAR" | "KITCHEN" | "OTHER"; stationName: string; items: { name: string; quantity: string; notes: string | null }[] };
 type Ticket = {
   id: string;
   number: number;
@@ -17,6 +18,7 @@ type Ticket = {
   readyAt: string | null;
   deliveredAt: string | null;
   station: Station;
+  coordination: CoordinationGroup[];
   order: {
     id: string;
     number: number;
@@ -76,6 +78,7 @@ function TicketCard({ ticket, now, busy, canWrite, advance }: { ticket: Ticket; 
       </header>
       <div className="space-y-3 p-4">
         {ticket.items.map((item) => <div key={item.id} className="flex items-start gap-3"><span className="grid h-8 min-w-8 place-items-center rounded-lg bg-amber/10 px-2 text-sm font-black text-amber">{Number(item.quantity).toLocaleString("es-AR")}</span><div className="min-w-0 pt-1"><p className="text-sm font-black leading-tight text-cream">{item.name}</p>{item.notes && <p className="mt-1 text-xs font-semibold leading-relaxed text-[#c4c4c4]">Nota: {item.notes}</p>}</div></div>)}
+        {ticket.coordination.map((group) => <div key={`${group.stationType}-${group.stationName}`} className="border-t border-line pt-3"><p className="text-[9px] font-black uppercase tracking-[.14em] text-[#777777]">También enviado a {group.stationType === "BAR" ? "Barra" : group.stationType === "KITCHEN" ? "Cocina" : group.stationName}</p><div className="mt-1.5 space-y-1">{group.items.map((item) => <div key={`${item.name}-${item.notes ?? ""}`} className="flex items-start gap-1.5 text-[11px] leading-tight text-[#929292]"><span className="font-black text-[#b0b0b0]">+ {Number(item.quantity).toLocaleString("es-AR")} ×</span><span>{item.name}</span>{item.notes && <span className="text-[#757575]">· {item.notes}</span>}</div>)}</div></div>)}
         {ticket.order.notes && <div className="rounded-xl border border-amber/25 bg-amber/8 px-3 py-2.5"><p className="text-[10px] font-black uppercase tracking-wider text-amber">Nota del pedido</p><p className="mt-1 text-xs leading-relaxed text-[#c8c8c8]">{ticket.order.notes}</p></div>}
       </div>
       {ticket.status !== "DELIVERED" && <footer className="border-t border-line p-3"><button type="button" disabled={!canWrite || busy} onClick={() => advance(ticket)} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-mint px-4 text-sm font-black text-ink transition hover:bg-[#c5c5c5] disabled:cursor-not-allowed disabled:opacity-45">{busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <HandPlatter className="h-4 w-4" />}{canWrite ? "Marcar entregado" : "Sólo lectura"}</button></footer>}

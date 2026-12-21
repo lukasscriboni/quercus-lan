@@ -17,11 +17,9 @@ const schema = z.object({
 
 function existingFor(row: PreparedRow, maps: {
   sku: Map<string, { id: string }>;
-  barcode: Map<string, { id: string }>;
   name: Map<string, { id: string }>;
 }) {
   return (row.sku ? maps.sku.get(normalizeText(row.sku)) : undefined)
-    ?? (row.barcode ? maps.barcode.get(row.barcode) : undefined)
     ?? maps.name.get(row.normalizedName);
 }
 
@@ -71,11 +69,10 @@ export async function POST(request: Request) {
       if (!warehouse) throw new Error("No existe un depósito predeterminado");
       const currentProducts = await tx.product.findMany({
         where: { organizationId: auth.user.organizationId },
-        select: { id: true, normalizedSku: true, barcode: true, normalizedName: true },
+        select: { id: true, normalizedSku: true, normalizedName: true },
       });
       const productMaps = {
         sku: new Map<string, { id: string }>(currentProducts.flatMap((item) => item.normalizedSku ? [[item.normalizedSku, { id: item.id }] as const] : [])),
-        barcode: new Map<string, { id: string }>(currentProducts.flatMap((item) => item.barcode ? [[item.barcode, { id: item.id }] as const] : [])),
         name: new Map<string, { id: string }>(currentProducts.map((item) => [item.normalizedName, { id: item.id }] as const)),
       };
       const categoryRows = await tx.category.findMany({ where: { organizationId: auth.user.organizationId } });
@@ -136,7 +133,6 @@ export async function POST(request: Request) {
           createdRows += 1;
           const ref = { id: product.id };
           if (row.sku) productMaps.sku.set(normalizeText(row.sku), ref);
-          if (row.barcode) productMaps.barcode.set(row.barcode, ref);
           productMaps.name.set(row.normalizedName, ref);
         }
         if (row.stock !== undefined) {

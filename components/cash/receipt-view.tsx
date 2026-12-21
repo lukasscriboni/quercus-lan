@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeft, Printer } from "lucide-react";
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 type Receipt = {
   id: string;
@@ -25,11 +25,35 @@ const money = new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS
 const dateTime = new Intl.DateTimeFormat("es-AR", { dateStyle: "short", timeStyle: "short" });
 
 export function ReceiptView({ receipt, autoPrint }: { receipt: Receipt; autoPrint: boolean }) {
+  const [paperWidth, setPaperWidth] = useState<58 | 80>(80);
+  const [printing, setPrinting] = useState(false);
+  const [printError, setPrintError] = useState("");
+
+  useEffect(() => {
+    void window.quercusPrinter?.getSettings().then((settings) => setPaperWidth(settings.paperWidth)).catch(() => undefined);
+  }, []);
+
+  const printReceipt = useCallback(async () => {
+    setPrintError("");
+    if (!window.quercusPrinter) {
+      window.print();
+      return;
+    }
+    setPrinting(true);
+    try {
+      await window.quercusPrinter.printReceipt();
+    } catch (error) {
+      setPrintError(error instanceof Error ? error.message : "No se pudo imprimir el recibo");
+    } finally {
+      setPrinting(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!autoPrint) return;
-    const timer = window.setTimeout(() => window.print(), 300);
+    const timer = window.setTimeout(() => void printReceipt(), 300);
     return () => window.clearTimeout(timer);
-  }, [autoPrint]);
+  }, [autoPrint, printReceipt]);
 
   function goBack() {
     if (window.opener) window.close();
@@ -40,15 +64,17 @@ export function ReceiptView({ receipt, autoPrint }: { receipt: Receipt; autoPrin
     <main className="receipt-screen min-h-screen bg-[#0c0c0c] px-4 py-8 text-[#171b19] sm:py-12">
       <div className="no-print mx-auto mb-4 flex w-full max-w-[420px] items-center justify-between gap-3">
         <button type="button" onClick={goBack} className="button-secondary"><ArrowLeft className="h-4 w-4" />Volver</button>
-        <button type="button" onClick={() => window.print()} className="button-primary"><Printer className="h-4 w-4" />Imprimir recibo</button>
+        <button type="button" disabled={printing} onClick={() => void printReceipt()} className="button-primary"><Printer className="h-4 w-4" />{printing ? "Imprimiendo…" : "Imprimir recibo"}</button>
       </div>
 
-      <article className="receipt-paper mx-auto w-full max-w-[420px] bg-white px-7 py-8 text-[#171b19] shadow-2xl sm:px-9">
+      {printError && <div className="no-print mx-auto mb-4 w-full max-w-[420px] rounded-lg border border-danger/40 bg-danger/10 px-4 py-3 text-sm font-bold text-danger">{printError}</div>}
+
+      <article data-paper-width={paperWidth} className="receipt-paper mx-auto w-full max-w-[420px] bg-white px-7 py-8 text-[#171b19] shadow-2xl sm:px-9">
         <header className="border-b-2 border-dashed border-[#b8b8b8] pb-5 text-center">
           <p className="text-2xl font-black uppercase tracking-[.12em]">Quercus</p>
           <p className="mt-2 text-sm font-bold">{receipt.branchName}</p>
           {receipt.branchAddress && <p className="mt-1 text-xs text-[#545454]">{receipt.branchAddress}</p>}
-          <p className="mt-3 text-[10px] font-bold uppercase tracking-[.12em] text-[#676c69]">Comprobante interno · No fiscal</p>
+          <p className="mt-3 text-[10px] font-bold uppercase tracking-[.12em] text-[#676c69]">Ticket de consumo · Comprobante interno no fiscal</p>
         </header>
 
         <section className="border-b-2 border-dashed border-[#b8b8b8] py-4 text-xs">

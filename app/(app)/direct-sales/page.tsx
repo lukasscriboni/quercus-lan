@@ -14,6 +14,7 @@ type DirectOrder = {
   subtotal: string;
   total: string;
   notes: string | null;
+  internalLabel: string | null;
   version: number;
   openedAt: string;
   openedBy: { displayName: string };
@@ -38,6 +39,40 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error ?? "No se pudo completar la operación");
   return payload as T;
+}
+
+function DirectSaleName({ order, disabled, onSaved, onError }: { order: DirectOrder; disabled: boolean; onSaved: (value: string | null) => void; onError: (message: string) => void }) {
+  const [value, setValue] = useState(order.internalLabel ?? "");
+  const savedValue = useRef(order.internalLabel ?? "");
+
+  useEffect(() => {
+    const next = order.internalLabel ?? "";
+    setValue(next);
+    savedValue.current = next;
+  }, [order.id, order.internalLabel]);
+
+  async function save() {
+    const next = value.trim();
+    if (next === savedValue.current) return;
+    const previous = savedValue.current;
+    onSaved(next || null);
+    try {
+      const result = await request<{ internalLabel: string | null }>(`/api/orders/${order.id}/internal-label`, {
+        method: "PATCH",
+        body: JSON.stringify({ internalLabel: next }),
+      });
+      savedValue.current = result.internalLabel ?? "";
+      setValue(savedValue.current);
+      onSaved(result.internalLabel);
+    } catch (caught) {
+      savedValue.current = previous;
+      setValue(previous);
+      onSaved(previous || null);
+      onError(caught instanceof Error ? caught.message : "No se pudo guardar el nombre de la venta");
+    }
+  }
+
+  return <input aria-label="Nombre de la venta" title="Visible mientras la venta está abierta; al cerrarla queda como nota" disabled={disabled} maxLength={80} value={value} onChange={(event) => setValue(event.target.value)} onBlur={() => void save()} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} placeholder={`Venta #${order.number}`} className="min-w-[180px] max-w-full rounded-lg border border-line bg-ink px-3 py-2 text-lg font-black text-cream outline-none placeholder:text-cream focus:border-[#888888] disabled:opacity-50" />;
 }
 
 export default function DirectSalesPage() {
@@ -99,8 +134,8 @@ export default function DirectSalesPage() {
 
   useEffect(() => { Promise.all([loadOrders(), loadCash()]); }, [loadCash, loadOrders]);
   useEffect(() => {
-    if (searchMode === "barcode") { catalogRequest.current += 1; setProducts([]); setCatalogLoading(false); return; }
-    const timer = window.setTimeout(() => loadCatalog(query), 220);
+    if (!query.trim()) { catalogRequest.current += 1; setProducts([]); setCatalogLoading(false); return; }
+    const timer = window.setTimeout(() => loadCatalog(query), searchMode === "barcode" ? 100 : 220);
     return () => window.clearTimeout(timer);
   }, [loadCatalog, query, searchMode]);
   useEffect(() => {
@@ -125,6 +160,10 @@ export default function DirectSalesPage() {
 
   function replaceOrder(order: DirectOrder) {
     setOrders((current) => current.map((row) => row.id === order.id ? order : row));
+  }
+
+  function replaceOrderName(orderId: string, internalLabel: string | null) {
+    setOrders((current) => current.map((order) => order.id === orderId ? { ...order, internalLabel } : order));
   }
 
   const createOrder = useCallback(async () => {
@@ -161,10 +200,7 @@ export default function DirectSalesPage() {
     if (!selected) return;
     setBusy(true); setError("");
     try {
-      const existing = selected.items.find((item) => item.productId === product.id);
-      const payload = existing
-        ? await request<{ order: DirectOrder }>(`/api/orders/${selected.id}/items/${existing.id}`, { method: "PUT", body: JSON.stringify({ version: existing.version, quantity: Number(existing.quantity) + 1 }) })
-        : await request<{ order: DirectOrder }>(`/api/orders/${selected.id}/items`, { method: "POST", body: JSON.stringify({ productId: product.id, quantity: 1 }) });
+      const payload = await request<{ order: DirectOrder }>(`/api/orders/${selected.id}/items`, { method: "POST", body: JSON.stringify({ productId: product.id, quantity: 1 }) });
       replaceOrder(payload.order);
     } catch (caught) { setError(caught instanceof Error ? caught.message : "No se pudo agregar el producto"); await loadOrders(true); }
     finally { setBusy(false); }
@@ -230,7 +266,7 @@ export default function DirectSalesPage() {
     if (!selected || !cash?.openShift) throw new Error("Abrí un turno de caja antes de cobrar");
     const payload = await request<{ order: { id: string }; payment: { id: string; paymentMethod: string } }>(`/api/orders/${selected.id}/pay`, {
       method: "POST",
-      body: JSON.stringify({ orderVersion: selected.version, cashShiftId: cash.openShift.id, paymentMethodId: input.paymentMethodId, discountType: input.discountType, discountValue: input.discountValue }),
+      body: JSON.stringify({ orderVersion: selected.version, cashShiftId: cash.openShift.id, paymentMethodId: input.paymentMethodId, discountType: input.discountType, discountValue: input.discountValue, closingNote: selected.internalLabel, fiscal: input.fiscal }),
     });
     setCheckout(false);
     setNotice(`Venta directa #${selected.number} cobrada con ${payload.payment.paymentMethod}`);
@@ -242,7 +278,9 @@ export default function DirectSalesPage() {
     if (!cancelOrder) return;
     setBusy(true); setError("");
     try {
-      await request(`/api/direct-sales/${cancelOrder.id}?version=${cancelOrder.version}`, { method: "DELETE" });
+      const params = new URLSearchParams({ version: String(cancelOrder.version) });
+      if (cancelOrder.internalLabel) params.set("closingNote", cancelOrder.internalLabel);
+      await request(`/api/direct-sales/${cancelOrder.id}?${params}`, { method: "DELETE" });
       setOrders((current) => current.filter((order) => order.id !== cancelOrder.id));
       if (selectedId === cancelOrder.id) setSelectedId(orders.find((order) => order.id !== cancelOrder.id)?.id ?? null);
       setCancelOrder(null);
@@ -265,7 +303,7 @@ export default function DirectSalesPage() {
         <aside className="flex min-h-0 flex-col border-b border-line bg-[#141414] lg:border-b-0 lg:border-r">
           <div className="flex items-center justify-between border-b border-line px-4 py-4"><div><p className="text-sm font-black">Ventas abiertas</p><p className="mt-1 text-[10px] text-[#787878]">{orders.length} pendientes</p></div><Store className="h-5 w-5 text-amber" /></div>
           <div className="max-h-[260px] space-y-2 overflow-y-auto p-3 lg:min-h-0 lg:flex-1 lg:max-h-none">
-            {loading ? <div className="grid h-40 place-items-center"><LoaderCircle className="h-6 w-6 animate-spin text-amber" /></div> : orders.length === 0 ? <div className="px-3 py-12 text-center"><ShoppingCart className="mx-auto h-7 w-7 text-[#565656]" /><p className="mt-3 text-sm font-bold">No hay ventas abiertas</p><button type="button" onClick={createOrder} className="mt-3 text-xs font-black text-amber">Crear la primera</button></div> : orders.map((order) => <button type="button" key={order.id} onClick={() => selectOrder(order.id)} className={`w-full rounded-xl border p-3 text-left transition ${selectedId === order.id ? "border-amber/40 bg-amber/10" : "border-line bg-ink hover:border-[#4d4d4d]"}`}><div className="flex items-start justify-between gap-2"><div><p className="text-sm font-black">Venta #{order.number}</p><p className="mt-1 flex items-center gap-1 text-[10px] text-[#7b7b7b]"><Clock3 className="h-3 w-3" />{time.format(new Date(order.openedAt))} · {order.openedBy.displayName}</p></div><span className="text-sm font-black text-amber">{money.format(Number(order.total))}</span></div><p className="mt-2 text-[10px] text-[#757575]">{order.items.reduce((sum, item) => sum + Number(item.quantity), 0)} unidades</p></button>)}
+            {loading ? <div className="grid h-40 place-items-center"><LoaderCircle className="h-6 w-6 animate-spin text-amber" /></div> : orders.length === 0 ? <div className="px-3 py-12 text-center"><ShoppingCart className="mx-auto h-7 w-7 text-[#565656]" /><p className="mt-3 text-sm font-bold">No hay ventas abiertas</p><button type="button" onClick={createOrder} className="mt-3 text-xs font-black text-amber">Crear la primera</button></div> : orders.map((order) => <button type="button" key={order.id} onClick={() => selectOrder(order.id)} className={`w-full rounded-xl border p-3 text-left transition ${selectedId === order.id ? "border-amber/40 bg-amber/10" : "border-line bg-ink hover:border-[#4d4d4d]"}`}><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-black">{order.internalLabel || `Venta #${order.number}`}</p><p className="mt-1 flex items-center gap-1 text-[10px] text-[#7b7b7b]"><Clock3 className="h-3 w-3" />{order.internalLabel ? `Venta #${order.number} · ` : ""}{time.format(new Date(order.openedAt))} · {order.openedBy.displayName}</p></div><span className="shrink-0 text-sm font-black text-amber">{money.format(Number(order.total))}</span></div><p className="mt-2 text-[10px] text-[#757575]">{order.items.reduce((sum, item) => sum + Number(item.quantity), 0)} unidades</p></button>)}
           </div>
         </aside>
 
@@ -273,7 +311,7 @@ export default function DirectSalesPage() {
           <div className="grid place-items-center p-8 text-center"><div><ShoppingCart className="mx-auto h-10 w-10 text-[#585858]" /><h2 className="mt-4 text-xl font-black">Abrí una venta directa</h2><p className="mt-2 text-sm text-[#7b7b7b]">Podés mantener varias abiertas y alternar entre ellas.</p><button type="button" disabled={busy} onClick={createOrder} className="button-primary mt-5"><Plus className="h-4 w-4" />Nueva venta <kbd className="rounded-md border border-black/20 bg-black/10 px-1.5 py-0.5 text-[10px] font-black">F12</kbd></button></div></div>
         ) : (
           <div className="flex min-h-0 min-w-0 flex-col">
-            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5"><div><p className="eyebrow mb-1">Cuenta de mostrador</p><h2 className="text-xl font-black">Venta directa #{selected.number}</h2></div><button type="button" disabled={busy} onClick={() => setCancelOrder(selected)} className="button-secondary text-danger"><Trash2 className="h-4 w-4" />Cancelar venta</button></header>
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5"><div className="min-w-0"><p className="eyebrow mb-1">Cuenta de mostrador · Venta #{selected.number}</p><DirectSaleName order={selected} disabled={busy} onSaved={(value) => replaceOrderName(selected.id, value)} onError={setError} /></div><button type="button" disabled={busy} onClick={() => setCancelOrder(selected)} className="button-secondary text-danger"><Trash2 className="h-4 w-4" />Cancelar venta</button></header>
             <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1.1fr)_minmax(300px,.9fr)]">
               <section className="flex h-[430px] min-w-0 flex-col border-b border-line lg:h-auto lg:min-h-0 lg:border-b-0 lg:border-r">
                 <div className="border-b border-line p-3 sm:p-4"><ProductSearchModeControl mode={searchMode} /><div className="relative"><Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#727272]" /><input ref={searchInputRef} className="field py-2.5 pl-10 pr-10" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key !== "Enter") return; event.preventDefault(); void handleProductSearchEnter(); }} placeholder={searchMode === "barcode" ? "Escaneá o escribí el código de barras y presioná Enter…" : "Escribí el nombre del producto…"} autoComplete="off" />{catalogLoading && <LoaderCircle className="absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-amber" />}</div>{query.trim() && !catalogLoading && products.length === 1 && <p className="mt-2 text-[10px] font-bold uppercase tracking-[.12em] text-mint">Enter · agregar {products[0].name}</p>}</div>
@@ -290,7 +328,7 @@ export default function DirectSalesPage() {
         )}
       </div>
 
-      {checkout && selected && cash?.openShift && <CheckoutDrawer title={`Venta directa #${selected.number}`} subtitle={`${selected.items.reduce((sum, item) => sum + Number(item.quantity), 0)} unidades · ${cash.openShift.registerName}`} subtotal={Number(selected.subtotal)} methods={cash.paymentMethods} items={selected.items.map((item) => ({ id: item.id, name: item.name, quantity: Number(item.quantity), total: Number(item.total) }))} close={() => setCheckout(false)} confirm={confirmPayment} />}
+      {checkout && selected && cash?.openShift && <CheckoutDrawer title={selected.internalLabel || `Venta directa #${selected.number}`} subtitle={`Venta #${selected.number} · ${selected.items.reduce((sum, item) => sum + Number(item.quantity), 0)} unidades · ${cash.openShift.registerName}`} subtotal={Number(selected.subtotal)} methods={cash.paymentMethods} items={selected.items.map((item) => ({ id: item.id, productId: item.productId, name: item.name, quantity: Number(item.quantity), total: Number(item.total) }))} close={() => setCheckout(false)} confirm={confirmPayment} />}
 
       {cancelOrder && <div className="fixed inset-0 z-[75] grid place-items-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && !busy && setCancelOrder(null)}><div className="surface w-full max-w-md p-5 sm:p-6"><div className="flex items-start justify-between"><div><p className="eyebrow mb-1">Confirmación</p><h2 className="text-2xl font-black">Cancelar venta #{cancelOrder.number}</h2></div><button type="button" disabled={busy} onClick={() => setCancelOrder(null)} className="rounded-xl border border-line p-2 text-[#929292]"><X className="h-4 w-4" /></button></div><p className="mt-4 text-sm leading-relaxed text-[#929292]">Se cerrará esta venta sin cobrar y se devolverán al stock todos los productos agregados.</p><div className="mt-6 flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => setCancelOrder(null)} className="button-secondary">Volver</button><button type="button" disabled={busy} onClick={confirmCancel} className="button-primary bg-danger text-white hover:bg-danger/90">{busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}Cancelar venta</button></div></div></div>}
     </div>

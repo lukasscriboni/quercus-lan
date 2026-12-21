@@ -10,6 +10,7 @@ import {
 import { z } from "zod";
 import { requireApiUser } from "@/lib/auth";
 import { calculateDiscount } from "@/lib/discount";
+import { createPendingFiscalDocument } from "@/lib/fiscal";
 import { sendOrderItemToKitchen } from "@/lib/kitchen";
 import { enqueueKitchenTicketPrint } from "@/lib/kitchen-print-queue";
 import { lineTotal, serializable } from "@/lib/order-service";
@@ -28,6 +29,13 @@ const schema = z.object({
     quantity: z.coerce.number().positive().max(100),
   })).min(1).max(100),
   reference: z.string().trim().max(120).nullable().optional(),
+  fiscal: z.object({
+    issueInvoice: z.boolean().default(false),
+    receiverDocumentType: z.string().trim().max(20).default("DNI"),
+    receiverDocumentNumber: z.string().trim().max(20).default(""),
+    receiverName: z.string().trim().max(160).default(""),
+    receiverTaxCondition: z.string().trim().max(60).default("CONSUMIDOR_FINAL"),
+  }).optional(),
 });
 
 export async function POST(request: Request) {
@@ -142,6 +150,20 @@ export async function POST(request: Request) {
           reference: parsed.data.reference || null,
         },
       });
+      const fiscalDocument = parsed.data.fiscal?.issueInvoice ? await createPendingFiscalDocument(tx, {
+        organizationId: auth.user.organizationId,
+        branchId,
+        orderId: order.id,
+        netAmount: discountResult.total,
+        taxAmount: new Prisma.Decimal(0),
+        totalAmount: discountResult.total,
+        receiver: {
+          documentType: parsed.data.fiscal.receiverDocumentType,
+          documentNumber: parsed.data.fiscal.receiverDocumentNumber,
+          name: parsed.data.fiscal.receiverName,
+          taxCondition: parsed.data.fiscal.receiverTaxCondition,
+        },
+      }) : null;
       await tx.cashMovement.create({
         data: {
           cashShiftId: shift.id,
@@ -163,7 +185,7 @@ export async function POST(request: Request) {
           metadata: { paymentId: payment.id, cashShiftId: shift.id },
         },
       });
-      return { order, payment, methodName: method.name, stockChanged, kitchenPrintJobs };
+      return { order, payment, methodName: method.name, stockChanged, kitchenPrintJobs, fiscalDocument };
     });
 
     publishEvent("orders.changed", { orderId: result.order.id });
@@ -182,6 +204,7 @@ export async function POST(request: Request) {
         paymentMethod: result.methodName,
         createdAt: result.payment.createdAt,
       },
+      fiscalDocument: result.fiscalDocument ? { id: result.fiscalDocument.id, status: result.fiscalDocument.status, environment: result.fiscalDocument.environment } : null,
     }, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
@@ -192,6 +215,9 @@ export async function POST(request: Request) {
     if (message === "TOTAL_ZERO") return Response.json({ error: "La venta debe tener un total mayor a cero" }, { status: 409 });
     if (message === "WAREHOUSE_NOT_FOUND") return Response.json({ error: "No hay una ubicación de stock configurada" }, { status: 409 });
     if (message === "STOCK_CONFLICT") return Response.json({ error: "El stock cambió en otra terminal. Volvé a intentar." }, { status: 409 });
+    if (message === "FISCAL_NOT_ENABLED" || message === "FISCAL_CONFIG_INCOMPLETE") return Response.json({ error: "La facturación electrónica todavía no está configurada" }, { status: 409 });
+    if (message === "FISCAL_CERTIFICATE_MISSING") return Response.json({ error: "Falta instalar el certificado ARCA en el servidor" }, { status: 409 });
+    if (message === "FISCAL_RECEIVER_INVALID") return Response.json({ error: "El documento del cliente no es válido" }, { status: 400 });
     return Response.json({ error: "No se pudo completar la venta. No se registró ningún movimiento." }, { status: 409 });
   }
 }

@@ -10,7 +10,6 @@ const createSchema = z.object({
   items: z.array(z.object({
     productId: z.string().min(1),
     quantity: z.coerce.number().finite().positive().max(1_000_000),
-    unitCost: z.coerce.number().finite().min(0).max(100_000_000),
   })).min(1),
 });
 
@@ -58,25 +57,25 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser(PERMISSIONS.STOCK_ADJUST);
+  const auth = await requireApiUser(PERMISSIONS.STOCK_VIEW);
   if ("error" in auth) return auth.error;
   const parsed = createSchema.safeParse(await request.json());
   if (!parsed.success) return Response.json({ error: "Agregá un proveedor y al menos un producto válido" }, { status: 400 });
-  const consolidated = new Map<string, { quantity: number; unitCost: number }>();
+  const consolidated = new Map<string, number>();
   for (const item of parsed.data.items) {
-    const current = consolidated.get(item.productId);
-    consolidated.set(item.productId, current ? { quantity: current.quantity + item.quantity, unitCost: item.unitCost } : item);
+    consolidated.set(item.productId, (consolidated.get(item.productId) ?? 0) + item.quantity);
   }
   const productIds = [...consolidated.keys()];
   const [branch, supplier, products] = await Promise.all([
     db.branch.findFirst({ where: { organizationId: auth.user.organizationId }, orderBy: { createdAt: "asc" }, select: { id: true } }),
     db.supplier.findFirst({ where: { id: parsed.data.supplierId, organizationId: auth.user.organizationId, isActive: true }, select: { id: true, name: true } }),
-    db.product.findMany({ where: { id: { in: productIds }, organizationId: auth.user.organizationId, isActive: true, stockMode: "DIRECT" }, select: { id: true } }),
+    db.product.findMany({ where: { id: { in: productIds }, organizationId: auth.user.organizationId, isActive: true, stockMode: "DIRECT" }, select: { id: true, cost: true } }),
   ]);
   if (!branch) return Response.json({ error: "No hay una sucursal configurada" }, { status: 400 });
   if (!supplier) return Response.json({ error: "El proveedor no está disponible" }, { status: 400 });
   if (products.length !== productIds.length) return Response.json({ error: "Uno de los productos no admite control directo de stock" }, { status: 400 });
-  const total = [...consolidated.values()].reduce((sum, item) => sum + item.quantity * item.unitCost, 0);
+  const costs = new Map(products.map((product) => [product.id, Number(product.cost)]));
+  const total = [...consolidated.entries()].reduce((sum, [productId, quantity]) => sum + quantity * (costs.get(productId) ?? 0), 0);
   try {
     const order = await db.$transaction(async (tx) => {
       const latest = await tx.purchaseOrder.findFirst({ where: { branchId: branch.id }, orderBy: { number: "desc" }, select: { number: true } });
@@ -86,10 +85,10 @@ export async function POST(request: Request) {
           supplierId: supplier.id,
           createdById: auth.user.id,
           number: (latest?.number ?? 0) + 1,
-          status: PurchaseOrderStatus.ORDERED,
+          status: PurchaseOrderStatus.DRAFT,
           total,
-          orderedAt: new Date(),
-          items: { create: [...consolidated.entries()].map(([productId, item]) => ({ productId, quantity: item.quantity, unitCost: item.unitCost })) },
+          orderedAt: null,
+          items: { create: [...consolidated.entries()].map(([productId, quantity]) => ({ productId, quantity, unitCost: costs.get(productId) ?? 0 })) },
         },
         include: { supplier: true, items: { include: { product: true } } },
       });
@@ -98,6 +97,6 @@ export async function POST(request: Request) {
     publishEvent("purchases.changed", { purchaseOrderId: order.id });
     return Response.json({ order }, { status: 201 });
   } catch (error) {
-    return Response.json({ error: error instanceof Error && error.message.includes("Unique constraint") ? "Otra terminal creó una compra al mismo tiempo. Volvé a intentar." : "No se pudo crear la orden de compra" }, { status: 409 });
+    return Response.json({ error: error instanceof Error && error.message.includes("Unique constraint") ? "Otra terminal creó un pedido al mismo tiempo. Volvé a intentar." : "No se pudo crear el pedido" }, { status: 409 });
   }
 }

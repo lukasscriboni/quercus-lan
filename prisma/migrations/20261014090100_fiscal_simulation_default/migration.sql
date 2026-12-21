@@ -1,0 +1,1 @@
+ALTER TABLE "FiscalSettings" ALTER COLUMN "environment" SET DEFAULT 'SIMULATION';

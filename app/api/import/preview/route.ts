@@ -18,22 +18,19 @@ export async function POST(request: Request) {
   const rows = parsed.data.rows as unknown as Record<string, string>[];
   const result = prepareRows(rows, parsed.data.mapping as ColumnMapping);
   const normalizedSkus = result.prepared.flatMap((row) => row.sku ? [normalizeText(row.sku)] : []);
-  const barcodes = result.prepared.flatMap((row) => row.barcode ? [row.barcode] : []);
   const normalizedNames = result.prepared.map((row) => row.normalizedName);
   const clauses = [
     normalizedSkus.length ? { normalizedSku: { in: normalizedSkus } } : null,
-    barcodes.length ? { barcode: { in: barcodes } } : null,
     normalizedNames.length ? { normalizedName: { in: normalizedNames } } : null,
   ].filter(Boolean) as Array<Record<string, unknown>>;
   const existing = clauses.length ? await db.product.findMany({
     where: { organizationId: auth.user.organizationId, OR: clauses },
-    select: { id: true, normalizedSku: true, barcode: true, normalizedName: true },
+    select: { id: true, normalizedSku: true, normalizedName: true },
   }) : [];
   const skuSet = new Set(existing.flatMap((item) => item.normalizedSku ? [item.normalizedSku] : []));
-  const barcodeSet = new Set(existing.flatMap((item) => item.barcode ? [item.barcode] : []));
   const nameSet = new Set(existing.map((item) => item.normalizedName));
   const existingCount = result.prepared.filter((row) =>
-    (row.sku && skuSet.has(normalizeText(row.sku))) || (row.barcode && barcodeSet.has(row.barcode)) || nameSet.has(row.normalizedName),
+    (row.sku && skuSet.has(normalizeText(row.sku))) || nameSet.has(row.normalizedName),
   ).length;
   return Response.json({
     totalRows: rows.length,
