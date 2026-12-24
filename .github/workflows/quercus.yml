@@ -39,6 +39,8 @@ jobs:
           & $nsis electron\primary-installer\quercus-primary-installer.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item electron\primary-installer\Quercus-Setup.exe .
+      - name: Probar base limpia y acceso admin en Windows
+        run: node scripts/test-windows-package.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: quercus
