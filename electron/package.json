@@ -18,6 +18,7 @@
     },
     "files": [
       "main.cjs",
+      "update.cjs",
       "preload.cjs",
       "icon.svg",
       "package.json"

@@ -99,7 +99,9 @@ function getRuntimePaths() {
     return {
       serverRoot,
       serverEntry: path.join(serverRoot, "server.js"),
-      envFile: path.join(serverRoot, ".env"),
+      envFile: process.env.QUERCUS_HOME
+        ? path.join(process.env.QUERCUS_HOME, "resources/app/.env")
+        : path.join(serverRoot, ".env"),
     };
   }
 
@@ -205,7 +207,8 @@ function startServer() {
   serverProcess.on("error", (error) => appendLog(`[proceso:error] ${error.stack || error.message}`));
   serverProcess.on("exit", (code, signal) => {
     appendLog(`Servidor detenido. Codigo=${code ?? "-"} Senal=${signal ?? "-"}`);
-    if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) {
+    if (!isQuitting && process.env.QUERCUS_TRIAL) app.quit();
+    else if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) {
       showStartupError(new Error("El servidor interno de Quercus se detuvo inesperadamente."));
     }
   });
@@ -455,7 +458,23 @@ async function startApplication() {
   appendLog(`Inicio de Quercus Desktop ${app.getVersion()}`);
   printToken = `${Date.now()}-${Math.random().toString(36).slice(2)}-${process.pid}`;
 
-  Menu.setApplicationMenu(null);
+  const updates = app.isPackaged && process.env.QUERCUS_HOME && !profileName ? require("./update.cjs") : null;
+  let checking;
+  async function checkUpdates(manual) {
+    checking ??= updates.check().catch(error => {
+      appendLog("[actualizaciones] " + error.message);
+      return "No se pudo consultar GitHub. Quercus sigue disponible sin conexión.";
+    }).finally(() => { checking = null; });
+    const message = await checking;
+    appendLog(message);
+    if (manual && mainWindow) await dialog.showMessageBox(mainWindow, { title: "Quercus", message });
+  }
+  Menu.setApplicationMenu(updates ? Menu.buildFromTemplate([{
+    label: "Quercus", submenu: [
+      { label: "Buscar actualizaciones", accelerator: "Ctrl+Shift+U", click: () => checkUpdates(true) },
+      { role: "quit", label: "Salir" },
+    ],
+  }]) : null);
   registerPrinterHandlers();
   createMainWindow();
 
@@ -466,9 +485,18 @@ async function startApplication() {
     appendLog("Servidor disponible; abriendo la interfaz.");
     if (mainWindow && !mainWindow.isDestroyed()) {
       await mainWindow.loadURL(`${SERVER_URL}/login`);
+      if (updates) {
+        updates.confirm();
+        delete process.env.QUERCUS_TRIAL;
+        void checkUpdates(false);
+        setInterval(() => checkUpdates(false), 3600000).unref();
+      }
     }
   } catch (error) {
-    showStartupError(error instanceof Error ? error : new Error(String(error)));
+    if (process.env.QUERCUS_TRIAL) {
+      appendLog(error.message);
+      app.quit();
+    } else showStartupError(error instanceof Error ? error : new Error(String(error)));
   }
 }
 

@@ -12,5 +12,11 @@ for /L %%I in (1,1,60) do (
 )
 exit /b 1
 :database_ready
+if exist "%ROOT%update.cjs" (
+  set "ELECTRON_RUN_AS_NODE=1"
+  "%ROOT%Quercus.exe" "%ROOT%update.cjs"
+  if not errorlevel 1 exit /b 0
+  set "ELECTRON_RUN_AS_NODE="
+)
 start "" "%ROOT%Quercus.exe"
 endlocal

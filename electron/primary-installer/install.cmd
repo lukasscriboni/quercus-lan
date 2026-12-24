@@ -17,6 +17,8 @@ if not exist "%PAYLOAD%" (
   exit /b 1
 )
 
+if exist "%PGDATA%\PG_VERSION" goto :existing
+if exist "%ROOT%\Quercus.exe" goto :existing
 if not exist "%ROOT%" mkdir "%ROOT%"
 if not exist "%DATA_ROOT%" mkdir "%DATA_ROOT%"
 tar -xf "%PAYLOAD%" -C "%ROOT%"
@@ -33,12 +35,14 @@ if not exist "%PGDATA%\PG_VERSION" (
   if errorlevel 1 goto :error_database
   "%ROOT%\postgres\bin\createdb.exe" -h 127.0.0.1 -p %PGPORT% -U quercus quercus
   if errorlevel 1 goto :error_database
-  for %%F in ("%ROOT%\migrations\*.sql") do "%ROOT%\postgres\bin\psql.exe" -h 127.0.0.1 -p %PGPORT% -U quercus -d quercus -v ON_ERROR_STOP=1 -f "%%F" || goto :error_database
+  set "PGCLIENTENCODING=UTF8"
+  "%ROOT%\postgres\bin\psql.exe" -X -q -h 127.0.0.1 -p %PGPORT% -U quercus -d quercus -v ON_ERROR_STOP=1 -f "%ROOT%\setup\initial.sql" || goto :error_database
   set "DATABASE_URL=postgresql://quercus@127.0.0.1:%PGPORT%/quercus"
   set "ELECTRON_RUN_AS_NODE=1"
-  PowerShell -NoProfile -ExecutionPolicy Bypass -Command "$process = Start-Process -FilePath '%ROOT%\Quercus.exe' -ArgumentList '""%ROOT%\setup\initialize.js""' -Wait -PassThru -NoNewWindow; exit $process.ExitCode"
+  "%ROOT%\Quercus.exe" "%ROOT%\setup\initialize.js"
   if errorlevel 1 goto :error_database
   set "ELECTRON_RUN_AS_NODE="
+  pause
 ) else (
   "%ROOT%\postgres\bin\pg_isready.exe" -h 127.0.0.1 -p %PGPORT% >nul 2>&1
   if errorlevel 1 "%ROOT%\postgres\bin\pg_ctl.exe" -D "%PGDATA%" -l "%DATA_ROOT%\postgres.log" -o "-p %PGPORT%" start
@@ -52,11 +56,14 @@ PowerShell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process PowerShell
 call "%ROOT%\Abrir-Quercus.cmd"
 echo.
 echo Quercus se instalo correctamente.
-echo Usuario inicial: admin
-echo Clave inicial: admin123
-echo Cambia la clave cuando termines la configuracion inicial.
+echo Inicia sesion con el usuario admin y la clave generada.
 timeout /t 8 >nul
 exit /b 0
+
+:existing
+echo Ya hay una instalacion o base de Quercus. No se modifico.
+pause
+exit /b 1
 
 :error_extract
 echo ERROR: no se pudieron extraer los archivos de la aplicacion.

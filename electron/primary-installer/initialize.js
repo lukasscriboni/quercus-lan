@@ -18,7 +18,8 @@ process.env.NODE_PATH = [...modulePaths, process.env.NODE_PATH].filter(Boolean).
 Module._initPaths();
 
 const { PrismaClient } = require(path.join(modulesRoot, "@prisma", "client"));
-const ADMIN_PASSWORD_HASH = "$2b$12$qiKfYNB6SOvffngVKfpPMOcYxunqzl5I7z5u8wmIVYOvu1iTqB5xG";
+const initialPassword = require("node:crypto").randomBytes(12).toString("hex");
+const ADMIN_PASSWORD_HASH = require("bcryptjs").hashSync(initialPassword, 12);
 
 const db = new PrismaClient();
 const permissionDescriptions = {
@@ -118,7 +119,8 @@ async function main() {
     throw new Error(`La base inicial no quedó limpia: productos=${counts[0]}, proveedores=${counts[1]}, pedidos=${counts[2]}, usuarios=${counts[3]}, roles=${counts[4]}, mediosDePago=${counts[5]}`);
   }
 
-  console.log("Base principal limpia creada. Usuario: admin | Clave: admin123");
+  console.log("Base principal limpia creada. Usuario: admin | Clave: " + initialPassword);
+  console.log("Guarda esta clave antes de continuar. No se vuelve a mostrar.");
 }
 
 main()
